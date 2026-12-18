@@ -300,8 +300,14 @@ mod tests {
     fn dump() -> String {
         static DUMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         DUMP.get_or_init(|| {
-            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("target/test-tmp/dump-{}", std::process::id()));
+            let tmp = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp");
+            // The folders of earlier runs go.
+            for old in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+                if old.file_name().to_string_lossy().starts_with("dump-") {
+                    let _ = std::fs::remove_dir_all(old.path());
+                }
+            }
+            let dir = tmp.join(format!("dump-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let dump = dir.join("dump");
             std::fs::write(&dump, "#!/bin/sh\nprintf '%s\\0' \"$@\"\n").unwrap();

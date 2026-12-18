@@ -16,6 +16,8 @@ use crate::{battery, key, note, project, rules, time};
 const MAX_INPUT: u64 = 16 << 20;
 /// The longest wait for the history lock. The hook timeout is 5 s.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
+/// A hook ends after this long, whatever it is doing.
+const DEADLINE: Duration = Duration::from_secs(4);
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -56,6 +58,7 @@ pub enum Which {
 #[must_use]
 pub fn main(which: Which) -> i32 {
     std::panic::set_hook(Box::new(|_| {}));
+    std::thread::spawn(watchdog);
     let _ = std::panic::catch_unwind(|| {
         let Some(input) = read_input() else { return };
         let Some(store) = Store::from_env() else {
@@ -77,6 +80,14 @@ pub fn main(which: Which) -> i32 {
         }
     });
     0
+}
+
+/// Ends the hook at its deadline: no output, exit 0. Stdin left open, a
+/// stuck lock or a stuck `pmset` can then never block the command.
+#[expect(clippy::exit, reason = "the watchdog must end the whole process")]
+fn watchdog() {
+    std::thread::sleep(DEADLINE);
+    std::process::exit(0);
 }
 
 fn read_input() -> Option<Vec<u8>> {

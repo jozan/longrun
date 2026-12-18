@@ -28,3 +28,63 @@ impl Drop for TestDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Shell-hostile text for property tests.
+pub fn nasty(max: usize) -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::prelude::*;
+    const PIECES: &[&str] = &[
+        "'",
+        "\"",
+        "\\",
+        "$",
+        "(",
+        ")",
+        "`",
+        "\n",
+        " ",
+        ";",
+        "&",
+        "|",
+        "<",
+        ">",
+        "!",
+        "*",
+        "?",
+        "#",
+        "~",
+        "{",
+        "}",
+        "[",
+        "]",
+        "%",
+        "^",
+        "=",
+        "-",
+        "--x",
+        "a",
+        "B",
+        "7",
+        "é",
+        "日",
+        "\t",
+        "\r",
+        "'\\''",
+        "$(",
+        "${",
+        "<<EOF\n",
+        "\nEOF\n",
+        "&&",
+        "||",
+        "2>&1",
+        "\u{1}",
+        "\u{7f}",
+        "x y",
+        "%s",
+        "\\n",
+        "$'",
+        "\u{1b}[0m",
+        "make",
+        "timeout 5 ",
+    ];
+    prop::collection::vec(prop::sample::select(PIECES), 0..max).prop_map(|v| v.concat())
+}

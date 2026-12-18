@@ -4,6 +4,7 @@
 pub mod history;
 pub mod hook;
 pub mod key;
+pub mod note;
 pub mod project;
 pub mod rules;
 mod shell;

@@ -160,6 +160,84 @@ fn is_assignment(w: &Word) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Plan 4.3: the command without a leading `caffeinate …` or `timeout <n>`
+/// prefix. Only plain words, written exactly as they read, are dropped. The
+/// rest is the original text, unchanged.
+#[must_use]
+pub fn drop_wrapper_prefix(cmd: &str) -> &str {
+    let Some(toks) = shell::lex(cmd) else {
+        return cmd;
+    };
+    // The words before the first separator, pipe or redirection.
+    let lead: Vec<&Word> = toks
+        .iter()
+        .map_while(|t| match t {
+            Tok::Word(w) => Some(w),
+            _ => None,
+        })
+        .collect();
+    let literal = |w: &Word| {
+        w.is_plain()
+            && !w.text.is_empty()
+            && cmd.get(w.start..).is_some_and(|r| r.starts_with(&w.text))
+            && w.text
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._=:+-".contains(&c))
+    };
+    let mut i = 0;
+    while let Some(prefix) = lead
+        .get(i)
+        .filter(|w| literal(w) && matches!(w.text.as_str(), "caffeinate" | "timeout"))
+    {
+        match skip_prefix(&prefix.text, &lead, i + 1, literal) {
+            Some(next) => i = next,
+            None => return cmd,
+        }
+    }
+    match lead.get(i) {
+        Some(w) if i > 0 => cmd.get(w.start..).unwrap_or(cmd),
+        _ => cmd,
+    }
+}
+
+/// Skips a prefix's options, and the duration after `timeout`. `None` when
+/// a word is not literal or the duration is missing.
+fn skip_prefix(
+    prefix: &str,
+    lead: &[&Word],
+    mut i: usize,
+    literal: impl Fn(&Word) -> bool,
+) -> Option<usize> {
+    while let Some(o) = lead.get(i).filter(|w| w.text.starts_with('-')) {
+        if !literal(o) {
+            return None;
+        }
+        i += 1;
+        if o.text == "--" {
+            break;
+        }
+        if takes_value(prefix, &o.text) {
+            literal(lead.get(i)?).then_some(())?;
+            i += 1;
+        }
+    }
+    if prefix == "timeout" {
+        let d = lead.get(i)?;
+        (literal(d) && is_duration(&d.text)).then_some(())?;
+        i += 1;
+    }
+    Some(i)
+}
+
+/// `600`, `1.5h`, `10m`: what `timeout` takes.
+fn is_duration(s: &str) -> bool {
+    let num = s.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(s);
+    let (int, frac) = num.split_once('.').unwrap_or((num, "0"));
+    !int.is_empty()
+        && !frac.is_empty()
+        && int.bytes().chain(frac.bytes()).all(|c| c.is_ascii_digit())
+}
+
 /// Letters, digits, `:` `.` `_` `-`; starts with a letter; short.
 fn is_name(s: &str) -> bool {
     s.len() <= MAX_WORD
@@ -451,6 +529,91 @@ mod tests {
         // Control characters keep a word out of the key.
         check(&[("tool sub\u{1b}[31m --fl\u{7}ag", Some("tool"))]);
         assert_eq!(k("\u{1b}]0;x\u{7}"), None);
+    }
+
+    #[test]
+    fn wrapper_prefix_is_dropped() {
+        for (cmd, want) in [
+            (
+                "caffeinate -i timeout 7200 eas build --platform ios",
+                "eas build --platform ios",
+            ),
+            (
+                "timeout 7200 caffeinate -i yarn ios 2>&1 | tail",
+                "yarn ios 2>&1 | tail",
+            ),
+            ("caffeinate -dimsu make", "make"),
+            ("caffeinate -t 300 make", "make"),
+            ("caffeinate -w 4242 -i make", "make"),
+            (
+                "timeout -s KILL -k 5 600 make && echo done",
+                "make && echo done",
+            ),
+            ("timeout --signal=TERM 10m make", "make"),
+            ("timeout --preserve-status 1.5h make", "make"),
+            ("timeout -- 600 make", "make"),
+            ("  caffeinate -i make", "make"),
+            ("timeout 600 make  'a  b'\n# x", "make  'a  b'\n# x"),
+            ("timeout 600 \\\n  make", "make"),
+            ("caffeinate -i \"$CMD\"", "\"$CMD\""),
+        ] {
+            assert_eq!(drop_wrapper_prefix(cmd), want, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn other_commands_are_kept_whole() {
+        for cmd in [
+            "make",
+            "",
+            "FOO=1 caffeinate -i make",
+            "\"caffeinate\" -i make",
+            "caffeine -i make",
+            "caffeinate -i",
+            "caffeinate -i > log",
+            "caffeinate -i; make",
+            "caffeinate -i # note\nmake",
+            "caffeinate -w $$ make",
+            "timeout make",
+            "timeout 600",
+            "timeout 600 > log",
+            "timeout $T make",
+            "timeout 1e3 make",
+            "timeout 600s; make",
+            "cd x && timeout 600 make",
+            "nice timeout 600 make",
+            "time caffeinate -i make",
+            "timeout -s \"KILL\" 600 make",
+        ] {
+            assert_eq!(drop_wrapper_prefix(cmd), cmd, "{cmd:?}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(5000))]
+
+        #[test]
+        fn dropping_only_cuts_a_prefix(
+            head in proptest::sample::select(vec![
+                "", "caffeinate -i ", "timeout 60 ", "caffeinate -i timeout 9 ", "timeout -k 1 ",
+            ]),
+            tail in crate::testdir::nasty(12),
+        ) {
+            let cmd = format!("{head}{tail}");
+            let out = drop_wrapper_prefix(&cmd);
+            proptest::prop_assert!(cmd.ends_with(out), "{:?}", cmd);
+            let cut = cmd.strip_suffix(out).unwrap();
+            // A line continuation is whitespace to the shell.
+            for w in cut.replace("\\\n", " ").split_whitespace() {
+                proptest::prop_assert!(
+                    w == "caffeinate"
+                        || w == "timeout"
+                        || w.starts_with('-')
+                        || w.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.'),
+                    "{:?} dropped {:?}", cmd, w
+                );
+            }
+        }
     }
 
     #[test]

@@ -485,3 +485,57 @@ mod tests {
         assert!(lex(&"<(".repeat(65)).is_none());
     }
 }
+
+/// Single-quotes a string for sh, bash and zsh: `'` becomes `'\''`.
+#[must_use]
+pub fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::*;
+    use crate::testdir::nasty;
+    use proptest::prelude::*;
+    use std::process::Command;
+
+    /// What `shell` prints for `printf '%s' <quoted>`.
+    fn through(shell: &str, s: &str) -> String {
+        let out = Command::new(shell)
+            .arg("-c")
+            .arg(format!("printf '%s' {}", quote(s)))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{shell} failed on {s:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn simple() {
+        assert_eq!(quote(""), "''");
+        assert_eq!(quote("a b"), "'a b'");
+        assert_eq!(quote("it's"), "'it'\\''s'");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(300))]
+
+        #[test]
+        fn survives_real_shells(s in nasty(40)) {
+            for shell in ["/bin/sh", "/bin/zsh", "/bin/bash"] {
+                prop_assert_eq!(through(shell, &s), s.clone(), "in {}", shell);
+            }
+        }
+
+        #[test]
+        fn survives_zsh_with_any_text(s in "[^\\x00]{0,200}") {
+            prop_assert_eq!(through("/bin/zsh", &s), s);
+        }
+    }
+
+    #[test]
+    fn long_input_through_zsh() {
+        let s = "a'b\"c$(d)`e`\n".repeat(5000);
+        assert_eq!(through("/bin/zsh", &s), s);
+    }
+}

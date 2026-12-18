@@ -191,3 +191,44 @@ fn broken_hook_entry_never_blocks() {
         );
     }
 }
+
+#[test]
+fn failed_watchdog_start_does_not_fail_the_hook() {
+    // A stack this big makes every new thread fail to start.
+    let e = Env::new("safe-thread");
+    for which in ["pre", "post"] {
+        let mut child = e
+            .cmd()
+            .env("RUST_MIN_STACK", (1u64 << 50).to_string())
+            .args(["hook", which])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = if which == "pre" {
+            long_pre(&e)
+        } else {
+            long_post(&e)
+        };
+        std::io::Write::write_all(
+            &mut child.stdin.take().unwrap(),
+            input.to_string().as_bytes(),
+        )
+        .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            (out.stderr.len(), out.status.code()),
+            (0, Some(0)),
+            "{which}"
+        );
+    }
+    // The post hook still recorded its run.
+    assert_eq!(
+        e.kinds()["kinds"]["proj: yarn check"]["runs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

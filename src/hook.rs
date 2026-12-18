@@ -58,7 +58,8 @@ pub enum Which {
 #[must_use]
 pub fn main(which: Which) -> i32 {
     std::panic::set_hook(Box::new(|_| {}));
-    std::thread::spawn(watchdog);
+    // A thread that fails to start is no reason to fail the hook.
+    let _ = std::thread::Builder::new().spawn(watchdog);
     let _ = std::panic::catch_unwind(|| {
         let Some(input) = read_input() else { return };
         let Some(store) = Store::from_env() else {

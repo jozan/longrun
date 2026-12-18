@@ -66,11 +66,18 @@ if (!changed) {
   console.log(`Nothing to ${action}: step ${step} is ${action === "add" ? "already on" : "not on"} in ${file}.`);
   process.exit(0);
 }
-const backup = `${file}.longrun-backup-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-fs.writeFileSync(backup, text, { mode: fs.statSync(file).mode & 0o777 });
-const tmp = `${file}.longrun-tmp`;
-fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + "\n", { mode: fs.statSync(file).mode & 0o777 });
-fs.renameSync(tmp, file);
-execFileSync("jq", ["-e", ".", file], { stdio: ["ignore", "ignore", "inherit"] });
+// Write to the real file, so that a symlinked settings file keeps its link.
+// The backup and the temp file go next to the real file.
+const real = fs.realpathSync(file);
+const mode = fs.statSync(real).mode & 0o777;
+const backup = `${real}.longrun-backup-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+fs.writeFileSync(backup, text, { mode });
+const tmp = `${real}.longrun-tmp`;
+// A stale temp file goes first. `wx` then makes a new file, and never
+// follows a link.
+fs.rmSync(tmp, { force: true });
+fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + "\n", { mode, flag: "wx" });
+fs.renameSync(tmp, real);
+execFileSync("jq", ["-e", ".", real], { stdio: ["ignore", "ignore", "inherit"] });
 console.log(`${action} step ${step}: ${changed} hook entries in ${file}. Backup: ${backup}`);
 console.log(`Undo: node ${path.relative(process.cwd(), __filename)} ${action === "add" ? "undo" : "add"} ${step}${rest.length ? ` --file ${file}` : ""}`);

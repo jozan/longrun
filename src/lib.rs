@@ -1,6 +1,7 @@
 //! longrun learns which commands run long. It runs them in the background,
 //! with a learned time limit and keep-awake. See `README.md`.
 
+pub mod battery;
 pub mod history;
 pub mod hook;
 pub mod key;

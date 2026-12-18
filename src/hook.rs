@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::history::{End, Run, Store};
 use crate::shell::{self, Tok};
-use crate::{key, note, project, rules, time};
+use crate::{battery, key, note, project, rules, time};
 
 /// Bigger payloads are ignored.
 const MAX_INPUT: u64 = 16 << 20;
@@ -68,7 +68,7 @@ pub fn main(which: Which) -> i32 {
                     return;
                 };
                 let Some(exe) = exe.to_str() else { return };
-                if let Some(out) = pre(&input, &store, exe, || None) {
+                if let Some(out) = pre(&input, &store, exe, battery::low) {
                     let mut stdout = std::io::stdout().lock();
                     let _ = stdout.write_all(out.as_bytes());
                     let _ = stdout.flush();

@@ -8,3 +8,4 @@ pub mod rules;
 mod shell;
 #[cfg(test)]
 mod testdir;
+pub mod time;

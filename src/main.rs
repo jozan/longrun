@@ -1,3 +1,21 @@
+use longrun::hook::{self, Which};
+
+const USAGE: &str = "usage:
+  longrun hook pre|post
+  longrun run --key <key> --limit <secs> [--awake] -- <command>
+  longrun run --key <key> --watch-only -- <command>
+  longrun list";
+
 fn main() {
-    println!("Hello, world!");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let code = match words[..] {
+        ["hook", "pre"] => hook::main(Which::Pre),
+        ["hook", "post"] => hook::main(Which::Post),
+        _ => {
+            eprintln!("{USAGE}");
+            2
+        }
+    };
+    std::process::exit(code);
 }

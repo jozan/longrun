@@ -2,6 +2,7 @@
 //! with a learned time limit and keep-awake. See `README.md`.
 
 pub mod history;
+pub mod hook;
 pub mod key;
 pub mod project;
 pub mod rules;

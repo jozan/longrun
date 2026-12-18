@@ -110,6 +110,8 @@ fn wrapped_command_is_ignored() {
         e.hook("post", &p);
     }
     assert_eq!(runs(&e, "proj: make").len(), 1);
+    // No new kind for the wrapper command itself.
+    assert_eq!(e.kinds()["kinds"].as_object().unwrap().len(), 1);
 }
 
 #[test]

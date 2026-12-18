@@ -249,6 +249,8 @@ fn already_wrapped_is_left_alone() {
         p["tool_input"]["command"] = json!(format!(
             "{BIN} run --key 'proj: eas build' --limit 7200 -- 'eas build'"
         ));
+        // Else a background command of a new kind would run watch-only.
+        p["tool_input"]["run_in_background"] = json!(true);
     });
     assert_eq!(e.hook("pre", &p), (String::new(), 0));
 }

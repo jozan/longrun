@@ -487,9 +487,10 @@ mod tests {
             "make\0".to_string(),
             format!("make {}", "x".repeat(70_000)),
         ] {
+            // In the background: else a new kind would be left alone anyway.
             assert_eq!(
                 pre(
-                    &s.payload(&json!({"command": cmd})),
+                    &s.payload(&json!({"command": cmd, "run_in_background": true})),
                     &s.store,
                     &s.dump,
                     || None

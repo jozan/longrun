@@ -27,6 +27,13 @@ fn last_run(e: &Env) -> Value {
         .clone()
 }
 
+/// How many runs the history has for `KEY`.
+fn run_count(e: &Env) -> usize {
+    e.kinds()["kinds"][KEY]["runs"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
 fn spawn(e: &Env, mode: &[&str], cmd: &str) -> Child {
     e.cmd()
         .args(["run", "--key", KEY])
@@ -86,16 +93,19 @@ fn exit_code_passes_through_and_is_recorded() {
         .unwrap();
     assert_eq!(out.status.code(), Some(3));
     assert_eq!((out.stdout.len(), out.stderr.len()), (0, 0));
+    assert_eq!(run_count(&e), 2);
     let r = last_run(&e);
     assert_eq!(
         (r["end"].clone(), r["code"].clone(), r["secs"].clone()),
         (json!("exit"), json!(3), json!(1))
     );
-    for code in [0, 1, 42, 255] {
+    for (i, code) in [0, 1, 42, 255].into_iter().enumerate() {
         let out = spawn(&e, &["--watch-only"], &format!("exit {code}"))
             .wait_with_output()
             .unwrap();
         assert_eq!(out.status.code(), Some(code));
+        assert_eq!(run_count(&e), 3 + i);
+        assert_eq!(last_run(&e)["code"], code);
     }
 }
 
@@ -112,10 +122,9 @@ fn short_run_of_a_seeded_kind_is_recorded() {
         "true",
     ]);
     assert!(out.status.success());
-    assert_eq!(
-        e.kinds()["kinds"]["proj: yarn check"]["runs"][0]["end"],
-        "exit"
-    );
+    let runs = e.kinds()["kinds"]["proj: yarn check"]["runs"].clone();
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+    assert_eq!(runs[0]["end"], "exit");
 }
 
 #[test]
@@ -126,6 +135,7 @@ fn command_killed_by_a_signal_exits_128_plus_it() {
         .wait_with_output()
         .unwrap();
     assert_eq!(out.status.code(), Some(128 + 30));
+    assert_eq!(run_count(&e), 2);
     assert_eq!(last_run(&e)["code"], 158);
 }
 
@@ -172,8 +182,7 @@ fn command_killed_from_outside_is_stopped() {
             out.status.code(),
             Some(if sig == "TERM" { 143 } else { 137 })
         );
-        let runs = e.kinds()["kinds"][KEY]["runs"].clone();
-        assert_eq!(runs.as_array().unwrap().len(), 2, "{sig}");
+        assert_eq!(run_count(&e), 2, "{sig}");
         assert_eq!(last_run(&e)["end"], "stopped", "{sig}");
         assert_eq!(last_run(&e).get("code"), None, "{sig}");
     }
@@ -184,7 +193,7 @@ fn command_killed_from_outside_is_stopped() {
         .wait_with_output()
         .unwrap();
     assert_eq!(out.status.code(), Some(143));
-    assert_eq!(e.kinds()["kinds"][KEY]["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(run_count(&e), 2);
     assert_eq!(last_run(&e)["end"], "stopped");
 }
 
@@ -212,6 +221,7 @@ fn limit_cuts_off_the_whole_group() {
         "longrun: cut off at its 2 s limit (proj: thing).\n"
     );
     assert!(gone_soon(&wait_for(&pidfile)), "grandchild still runs");
+    assert_eq!(run_count(&e), 2);
     let r = last_run(&e);
     assert_eq!(
         (r["end"].clone(), r["secs"].clone()),
@@ -233,6 +243,8 @@ fn command_that_ignores_sigterm_gets_sigkill_10_s_later() {
         "took {took:?}"
     );
     assert_eq!(out.status.code(), Some(124));
+    assert_eq!(run_count(&e), 2);
+    assert_eq!(last_run(&e)["end"], "cut_off");
 }
 
 #[test]
@@ -262,6 +274,7 @@ fn signals_stop_the_whole_group() {
         assert_eq!(out.status.code(), Some(128 + num), "{sig}");
         assert_eq!(out.stderr.len(), 0);
         assert!(gone_soon(&grandchild), "{sig}: grandchild still runs");
+        assert_eq!(run_count(&e), 2, "{sig}");
         assert_eq!(last_run(&e)["end"], "stopped", "{sig}");
     }
 }
@@ -355,14 +368,32 @@ fn caffeinate_ends_when_the_wrapper_is_killed() {
 
 #[test]
 fn history_problems_never_fail_the_command() {
+    // A seeded kind is always stored, so the wrapper does try to record.
     let e = Env::new("wrap-nohistory");
     std::fs::write(e.state(), "a file, not a folder").unwrap();
+    let out = e.run(&[
+        "run",
+        "--key",
+        "proj: yarn check",
+        "--limit",
+        "600",
+        "--",
+        "echo hi; exit 7",
+    ]);
+    assert_eq!(out.status.code(), Some(7));
+    assert_eq!(out.stdout, b"hi\n");
+    assert_eq!(out.stderr.len(), 0);
+    // A known kind, and a lock that is a folder.
+    let e = Env::new("wrap-badlock");
+    known(&e);
+    std::fs::create_dir(e.state().join("kinds.lock")).unwrap();
     let out = spawn(&e, &["--limit", "600"], "echo hi; exit 7")
         .wait_with_output()
         .unwrap();
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(out.stdout, b"hi\n");
     assert_eq!(out.stderr.len(), 0);
+    assert_eq!(run_count(&e), 1);
 }
 
 #[test]

@@ -20,8 +20,9 @@ fn main() {
         ["list"] => list::main(),
         ["run", ..] => wrapper::main(args.get(1..).unwrap_or_default()),
         _ => {
+            // Not 2: exit 2 from a hook would block the tool call.
             let _ = writeln!(std::io::stderr(), "{USAGE}");
-            2
+            1
         }
     };
     std::process::exit(code);

@@ -181,10 +181,11 @@ fn broken_hook_entry_never_blocks() {
             "{args:?}"
         );
     }
-    // Other bad calls are not hooks: usage and exit 2.
+    // Other bad calls print usage and exit 1, never 2: a hook entry with
+    // lost or merged args must not block the call either.
     for args in [&[][..], &["hook pre"], &["bogus"], &["list", "x"]] {
         let out = e.cmd().args(args).output().unwrap();
-        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(
             String::from_utf8_lossy(&out.stderr).starts_with("usage:"),
             "{args:?}"

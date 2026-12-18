@@ -32,3 +32,6 @@ exit = "warn"
 undocumented_unsafe_blocks = "warn"
 multiple_unsafe_ops_per_block = "warn"
 allow_attributes_without_reason = "warn"
+
+[dev-dependencies]
+proptest = "1.12.0"

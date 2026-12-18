@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c17f3a3ef4da06043c19c04013031cc5ab122ab55ada4dd539af2d65b1e47484 # shrinks to cmd = "'timeout 9 "
+cc 710e4b4b9b5f527ba11d06dbcdf6ba6c9f10c8e0cc529b3e5bcd0856bbdc1f21 # shrinks to t = "aAAaA00aaaAAAaaA0aaaA0000", place = 0, before = "'\\''", after = ""
+cc e4e99879ed930e1a9ae7fad7de43cb2c4b92c615d0dc640692a5409754b51dc5 # shrinks to cmd = "\\ "
+cc db9d6a11e9aed376c59cad2af3ecdb5e22cc31d257d03b614e23aa1c8a1fdb67 # shrinks to t = "Aa0a000AaaAA0Aaa0AA000a0a", place = 6, before = "#", after = ""
+cc a33f9d7a898096658b0d5c169134f900c72860b10094b025359ea9b2652dce16 # shrinks to t = "aAA0A0AaaAaA0000AA00AA0AA", place = 1, before = "<\"", after = ""

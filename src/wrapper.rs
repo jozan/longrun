@@ -90,9 +90,10 @@ pub fn main(args: &[String]) -> i32 {
 /// The command always runs in zsh, with the options Claude Code's Bash tool
 /// sets, so it runs as the permission check judged it. The option list is
 /// copied from Claude Code 2.1.352's Bash tool. The command is passed as
-/// `$1`, never put into the script.
+/// `$1`, never put into the script. `eval` first drops it from the arguments,
+/// so the command sees `$0` = `/bin/zsh` and no arguments, as in Claude Code.
 const SHELL: &str = "/bin/zsh";
-const SCRIPT: &str = r#"\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS; \builtin eval "$1""#;
+const SCRIPT: &str = r#"\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS; \builtin eval "\builtin shift; $1""#;
 
 /// How the run ended, when the wrapper ended it.
 #[derive(Clone, Copy)]
@@ -106,7 +107,7 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
     let t0 = Instant::now();
     sys::on_stop_signals(on_signal);
     let child = Command::new(SHELL)
-        .args(["-c", SCRIPT, "longrun", &args.command])
+        .args(["-c", SCRIPT, SHELL, &args.command])
         .process_group(0)
         .spawn();
     let child = match child {

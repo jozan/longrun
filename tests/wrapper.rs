@@ -456,6 +456,24 @@ fn runs_in_zsh_with_the_options_of_claude_code() {
 }
 
 #[test]
+fn positional_parameters_are_like_claude_code() {
+    // Claude Code runs a command with $0 = /bin/zsh and no arguments.
+    let e = Env::new("wrap-args0");
+    let out = e.run(&[
+        "run",
+        "--key",
+        KEY,
+        "--watch-only",
+        "--",
+        "echo \"[$0] [$#] [$1] [$@]\"",
+    ]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "[/bin/zsh] [0] [] []\n"
+    );
+}
+
+#[test]
 fn key_of_two_dashes_still_runs() {
     let e = Env::new("wrap-dashkey");
     let out = e.run(&["run", "--key", "--", "--watch-only", "--", "echo RAN"]);

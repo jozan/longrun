@@ -27,6 +27,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    #[must_use]
     pub fn limit(&self) -> Option<u64> {
         match *self {
             Verdict::Short => None,
@@ -38,6 +39,7 @@ impl Verdict {
 }
 
 /// Judges a kind from its stored runs, oldest first.
+#[must_use]
 pub fn judge(runs: &[Run], command_key: &str) -> Verdict {
     let counted: Vec<&Run> = runs
         .iter()
@@ -59,6 +61,7 @@ pub fn judge(runs: &[Run], command_key: &str) -> Verdict {
 }
 
 /// The seed limit for a command key (plan 4.2). It matches the first part.
+#[must_use]
 pub fn seed(command_key: &str) -> Option<u64> {
     const M: u64 = 60;
     const H: u64 = 3600;
@@ -91,11 +94,13 @@ pub fn seed(command_key: &str) -> Option<u64> {
 }
 
 /// Keep the Mac awake: long, and not on battery at 15% or less (L8).
+#[must_use]
 pub fn keep_awake(verdict: &Verdict, battery_low: bool) -> bool {
     *verdict != Verdict::Short && !battery_low
 }
 
 /// Store this run: the kind is known, or the run counts and took 60 s or more.
+#[must_use]
 pub fn should_store(known: bool, run: &Run) -> bool {
     known || (run.end != End::Stopped && run.secs >= LONG_SECS)
 }

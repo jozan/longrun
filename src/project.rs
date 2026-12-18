@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The project of a working folder, or `None` outside a git repo.
+#[must_use]
 pub fn project(cwd: &Path) -> Option<String> {
     if !cwd.is_absolute() {
         return None;
@@ -39,6 +40,7 @@ fn main_repo(dir: &Path, git: &Path) -> Option<PathBuf> {
 }
 
 /// The full key: `<project>: <command key>`, or the command key alone.
+#[must_use]
 pub fn full_key(project: Option<&str>, command_key: &str) -> String {
     match project {
         Some(p) => format!("{p}: {command_key}"),

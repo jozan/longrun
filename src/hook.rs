@@ -44,12 +44,14 @@ struct Call {
     key: String,
 }
 
+#[derive(Clone, Copy)]
 pub enum Which {
     Pre,
     Post,
 }
 
 /// Runs a hook on stdin. Prints its answer, if any, and always returns 0.
+#[must_use]
 pub fn main(which: Which) -> i32 {
     std::panic::set_hook(Box::new(|_| {}));
     let _ = std::panic::catch_unwind(|| {
@@ -99,6 +101,11 @@ fn is_wrapped(cmd: &str) -> bool {
 }
 
 /// Seconds from milliseconds, rounded down. Bad numbers give 0.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the cast saturates: NaN and negative give 0"
+)]
 fn secs_of(ms: f64) -> u64 {
     (ms / 1000.0) as u64
 }
@@ -106,10 +113,10 @@ fn secs_of(ms: f64) -> u64 {
 /// `Exit code 3\n…` gives 3.
 fn exit_code(error: &str) -> Option<i32> {
     let rest = error.strip_prefix("Exit code ")?;
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    rest[..end].parse().ok()
+    rest.split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// The post hook (plan 3.3): records how a foreground call ended.

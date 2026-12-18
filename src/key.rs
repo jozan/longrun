@@ -34,6 +34,7 @@ const PREFIXES: &[&str] = &[
 ];
 
 /// Returns the command key, or `None` when no part of the command has one.
+#[must_use]
 pub fn command_key(cmd: &str) -> Option<String> {
     if cmd.len() > MAX_COMMAND || cmd.contains('\0') {
         return None;
@@ -147,11 +148,10 @@ pub(crate) fn takes_value(prefix: &str, opt: &str) -> bool {
 }
 
 fn is_assignment(w: &Word) -> bool {
-    let Some(eq) = w.text.find('=') else {
+    let Some((name, _)) = w.text.split_once('=') else {
         return false;
     };
-    let name = &w.text[..eq];
-    w.plain >= eq
+    w.plain >= name.len()
         && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -170,10 +170,9 @@ fn is_sub_word(w: &Word) -> bool {
 
 /// The flag name of a word, cut at `=`. Numbers like `-1` are not flags.
 fn flag(w: &Word) -> Option<&str> {
-    let cut = w.text.find('=').unwrap_or(w.text.len());
-    let f = &w.text[..cut];
+    let f = w.text.split('=').next().unwrap_or_default();
     let name = f.strip_prefix("--").or_else(|| f.strip_prefix('-'))?;
-    (w.plain >= cut && is_name(name)).then_some(f)
+    (w.plain >= f.len() && is_name(name)).then_some(f)
 }
 
 #[cfg(test)]

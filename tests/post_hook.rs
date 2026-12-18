@@ -1,4 +1,9 @@
 //! The post hooks (plan 3.3), run as the real binary.
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test code: a panic is a failed test"
+)]
 
 mod common;
 use common::*;
@@ -70,7 +75,7 @@ fn timeout_passed() {
     assert_eq!(e.kinds(), Value::Null);
     // The usual 2 min timeout.
     let p = with(p, |p| {
-        p["tool_response"]["timedOutAfterMs"] = json!(120_000)
+        p["tool_response"]["timedOutAfterMs"] = json!(120_000);
     });
     e.hook("post", &p);
     let r = runs(&e, "proj: sleep");

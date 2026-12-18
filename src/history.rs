@@ -76,11 +76,13 @@ pub struct Store {
 }
 
 impl Store {
+    #[must_use]
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Store { dir: dir.into() }
     }
 
     /// `LONGRUN_STATE_DIR`, or `~/.local/state/longrun`. Must be absolute.
+    #[must_use]
     pub fn from_env() -> Option<Self> {
         let dir = match std::env::var_os("LONGRUN_STATE_DIR") {
             Some(d) if !d.is_empty() => PathBuf::from(d),
@@ -89,11 +91,13 @@ impl Store {
         dir.is_absolute().then(|| Store::new(dir))
     }
 
+    #[must_use]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
     /// Reads the file without a lock. Missing or broken reads as empty.
+    #[must_use]
     pub fn read(&self) -> History {
         self.try_read().unwrap_or_default()
     }
@@ -108,7 +112,7 @@ impl Store {
         if !meta.is_file() || meta.len() > MAX_FILE {
             return None;
         }
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
         File::open(&path)
             .ok()?
             .take(MAX_FILE + 1)
@@ -123,6 +127,10 @@ impl Store {
 
     /// Records a run of a kind, if the rules say to store it. Takes the lock,
     /// waiting at most `wait`. Returns whether the run was stored.
+    ///
+    /// # Errors
+    ///
+    /// When the folder, the lock or the file can not be used.
     pub fn record(&self, key: &str, run: Run, now: i64, wait: Duration) -> io::Result<bool> {
         // Most runs are short runs of unknown kinds: no lock, no write.
         if !rules::should_store(self.read().kinds.contains_key(key), &run) {
@@ -224,7 +232,7 @@ mod tests {
 
     fn run(end: End, secs: u64) -> Run {
         Run {
-            start: time::format(NOW - secs as i64),
+            start: time::format(NOW - i64::try_from(secs).unwrap()),
             secs,
             end,
             code: (end == End::Exit).then_some(0),
@@ -326,8 +334,13 @@ mod tests {
         let t = TestDir::new("hist-trim");
         let s = store(&t);
         for i in 0..13 {
-            s.record("k", run(End::Exit, 100 + i), NOW + i as i64, WAIT)
-                .unwrap();
+            s.record(
+                "k",
+                run(End::Exit, 100 + i),
+                NOW + i64::try_from(i).unwrap(),
+                WAIT,
+            )
+            .unwrap();
         }
         let runs = &s.read().kinds["k"].runs;
         assert_eq!(runs.len(), 10);
@@ -463,9 +476,9 @@ mod tests {
         let t = TestDir::new("hist-lock");
         let s = store(&t);
         s.record("k", run(End::Exit, 100), NOW, WAIT).unwrap();
-        let lock = fs::File::open(s.dir().join("kinds.lock")).unwrap();
+        let lock = File::open(s.dir().join("kinds.lock")).unwrap();
         lock.lock().unwrap();
-        let t0 = std::time::Instant::now();
+        let t0 = Instant::now();
         let r = s.record("k", run(End::Exit, 100), NOW, Duration::from_millis(200));
         assert!(r.is_err());
         assert!(t0.elapsed() < Duration::from_secs(1));

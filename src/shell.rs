@@ -113,7 +113,7 @@ impl State {
     }
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
     fn peek(&self, n: usize) -> Option<u8> {
         self.b.get(self.i + n).copied()
     }
@@ -121,6 +121,12 @@ impl Lexer<'_> {
     /// Moves on `n` bytes, but never past the end.
     fn adv(&mut self, n: usize) {
         self.i = (self.i + n).min(self.b.len());
+    }
+
+    /// The bytes from `at` to here.
+    fn since(&self, at: usize) -> &'a [u8] {
+        let b = self.b;
+        b.get(at..self.i).unwrap_or_default()
     }
 
     /// Lexes to the end, or, when `nested`, to the `)` that closes a `$(`.
@@ -133,112 +139,30 @@ impl Lexer<'_> {
         };
         let mut parens = 0usize;
         while let Some(c) = self.peek(0) {
-            let at = self.i;
             match c {
                 b' ' | b'\t' | b'\r' => {
                     s.end_word();
-                    self.i += 1;
+                    self.adv(1);
                 }
                 b'\n' => {
                     s.op(Tok::Sep);
-                    self.i += 1;
+                    self.adv(1);
                     for (end, tabs) in std::mem::take(&mut s.heredocs) {
                         self.skip_heredoc(&end, tabs);
                     }
                 }
                 b'#' if s.word.is_none() => {
                     while self.peek(0).is_some_and(|c| c != b'\n') {
-                        self.i += 1;
+                        self.adv(1);
                     }
                 }
-                b'\\' => {
-                    if self.peek(1) == Some(b'\n') {
-                        self.adv(2);
-                        continue;
-                    }
-                    let w = s.word(at);
-                    w.mark();
-                    if let Some(n) = self.peek(1) {
-                        w.text.push(n);
-                    }
-                    self.adv(2);
-                }
-                b'\'' => {
-                    let w = s.word(at);
-                    w.mark();
-                    self.i += 1;
-                    self.single_quoted(w);
-                }
-                b'"' => {
-                    let w = s.word(at);
-                    w.mark();
-                    self.i += 1;
-                    self.double_quoted(w)?;
-                }
-                b'`' => {
-                    s.word(at).mark();
-                    self.i += 1;
-                    self.backticks();
-                    s.word(at).text.extend_from_slice(&self.b[at..self.i]);
-                }
-                b'$' => {
-                    let w = s.word(at);
-                    w.mark();
-                    match self.peek(1) {
-                        Some(b'\'') => {
-                            self.adv(2);
-                            self.ansi_c_quoted(w);
-                        }
-                        Some(b'"') => {
-                            self.adv(2);
-                            self.double_quoted(w)?;
-                        }
-                        Some(b'(' | b'{') => {
-                            self.expansion()?;
-                            w.text.extend_from_slice(&self.b[at..self.i]);
-                        }
-                        _ => {
-                            w.text.push(b'$');
-                            self.i += 1;
-                        }
-                    }
-                }
-                b';' => {
-                    s.op(Tok::Sep);
-                    self.i += 1;
-                }
-                b'&' => match self.peek(1) {
-                    Some(b'>') => self.redirect(&mut s),
-                    Some(b'&') => {
-                        s.op(Tok::Sep);
-                        self.adv(2);
-                    }
-                    _ => {
-                        s.op(Tok::Sep);
-                        self.i += 1;
-                    }
-                },
-                b'|' => match self.peek(1) {
-                    Some(b'|') => {
-                        s.op(Tok::Sep);
-                        self.adv(2);
-                    }
-                    Some(b'&') => {
-                        s.op(Tok::Pipe);
-                        self.adv(2);
-                    }
-                    _ => {
-                        s.op(Tok::Pipe);
-                        self.i += 1;
-                    }
-                },
                 b'(' => {
                     parens += 1;
                     s.op(Tok::Sep);
-                    self.i += 1;
+                    self.adv(1);
                 }
                 b')' => {
-                    self.i += 1;
+                    self.adv(1);
                     if nested && parens == 0 {
                         s.end_word();
                         return Some(s.toks);
@@ -246,21 +170,79 @@ impl Lexer<'_> {
                     parens = parens.saturating_sub(1);
                     s.op(Tok::Sep);
                 }
-                b'<' | b'>' if self.peek(1) == Some(b'(') => {
-                    // Process substitution: one word.
-                    s.word(at).mark();
-                    self.expansion()?;
-                    s.word(at).text.extend_from_slice(&self.b[at..self.i]);
-                }
-                b'<' | b'>' => self.redirect(&mut s),
-                _ => {
-                    s.word(at).text.push(c);
-                    self.i += 1;
-                }
+                b';' | b'&' | b'|' => self.operator(&mut s, c),
+                b'<' | b'>' if self.peek(1) != Some(b'(') => self.redirect(&mut s),
+                _ => self.word_part(&mut s, c)?,
             }
         }
         s.end_word();
         Some(s.toks)
+    }
+
+    /// `;`, `&`, `&&`, `|`, `||` or `|&`. `&>` is a redirection.
+    fn operator(&mut self, s: &mut State, c: u8) {
+        let (tok, len) = match (c, self.peek(1)) {
+            (b'&', Some(b'>')) => return self.redirect(s),
+            (b'&', Some(b'&')) | (b'|', Some(b'|')) => (Tok::Sep, 2),
+            (b'|', Some(b'&')) => (Tok::Pipe, 2),
+            (b'|', _) => (Tok::Pipe, 1),
+            _ => (Tok::Sep, 1),
+        };
+        s.op(tok);
+        self.adv(len);
+    }
+
+    /// Adds the next piece of a word: a byte, a quoted part or an expansion.
+    fn word_part(&mut self, s: &mut State, c: u8) -> Option<()> {
+        if c == b'\\' && self.peek(1) == Some(b'\n') {
+            self.adv(2); // a line continuation
+            return Some(());
+        }
+        let at = self.i;
+        let w = s.word(at);
+        if !matches!(c, b'\\' | b'\'' | b'"' | b'$' | b'`' | b'<' | b'>') {
+            w.text.push(c);
+            self.adv(1);
+            return Some(());
+        }
+        w.mark();
+        match (c, self.peek(1)) {
+            (b'\\', next) => {
+                w.text.extend(next);
+                self.adv(2);
+            }
+            (b'\'', _) => {
+                self.adv(1);
+                self.single_quoted(w);
+            }
+            (b'"', _) => {
+                self.adv(1);
+                self.double_quoted(w)?;
+            }
+            (b'$', Some(b'\'')) => {
+                self.adv(2);
+                self.ansi_c_quoted(w);
+            }
+            (b'$', Some(b'"')) => {
+                self.adv(2);
+                self.double_quoted(w)?;
+            }
+            (b'$', Some(b'(' | b'{')) | (b'<' | b'>', _) => {
+                // `$(…)`, `${…}`, or a process substitution `<(…)`.
+                self.expansion()?;
+                w.text.extend_from_slice(self.since(at));
+            }
+            (b'$', _) => {
+                w.text.push(c);
+                self.adv(1);
+            }
+            _ => {
+                self.adv(1);
+                self.backticks();
+                w.text.extend_from_slice(self.since(at));
+            }
+        }
+        Some(())
     }
 
     /// Skips `$(…)`, `${…}`, `<(…)` or `>(…)`, starting at its first byte.
@@ -291,32 +273,32 @@ impl Lexer<'_> {
         while let Some(c) = self.peek(0) {
             match c {
                 b'}' if depth == 0 => {
-                    self.i += 1;
+                    self.adv(1);
                     return Some(());
                 }
                 b'}' => {
                     depth -= 1;
-                    self.i += 1;
+                    self.adv(1);
                 }
                 b'{' => {
                     depth += 1;
-                    self.i += 1;
+                    self.adv(1);
                 }
                 b'\\' => self.adv(2),
                 b'\'' => {
-                    self.i += 1;
+                    self.adv(1);
                     self.single_quoted(&mut sink);
                 }
                 b'"' => {
-                    self.i += 1;
+                    self.adv(1);
                     self.double_quoted(&mut sink)?;
                 }
                 b'`' => {
-                    self.i += 1;
+                    self.adv(1);
                     self.backticks();
                 }
                 b'$' if matches!(self.peek(1), Some(b'(' | b'{')) => self.expansion()?,
-                _ => self.i += 1,
+                _ => self.adv(1),
             }
             sink.text.clear();
         }
@@ -325,7 +307,7 @@ impl Lexer<'_> {
 
     fn single_quoted(&mut self, w: &mut Buf) {
         while let Some(c) = self.peek(0) {
-            self.i += 1;
+            self.adv(1);
             if c == b'\'' {
                 return;
             }
@@ -338,19 +320,17 @@ impl Lexer<'_> {
         while let Some(c) = self.peek(0) {
             match c {
                 b'\'' => {
-                    self.i += 1;
+                    self.adv(1);
                     return;
                 }
                 b'\\' => {
                     w.text.push(c);
-                    if let Some(n) = self.peek(1) {
-                        w.text.push(n);
-                    }
+                    w.text.extend(self.peek(1));
                     self.adv(2);
                 }
                 _ => {
                     w.text.push(c);
-                    self.i += 1;
+                    self.adv(1);
                 }
             }
         }
@@ -361,7 +341,7 @@ impl Lexer<'_> {
             let at = self.i;
             match c {
                 b'"' => {
-                    self.i += 1;
+                    self.adv(1);
                     return Some(());
                 }
                 b'\\' => {
@@ -374,16 +354,16 @@ impl Lexer<'_> {
                 }
                 b'$' if matches!(self.peek(1), Some(b'(' | b'{')) => {
                     self.expansion()?;
-                    w.text.extend_from_slice(&self.b[at..self.i]);
+                    w.text.extend_from_slice(self.since(at));
                 }
                 b'`' => {
-                    self.i += 1;
+                    self.adv(1);
                     self.backticks();
-                    w.text.extend_from_slice(&self.b[at..self.i]);
+                    w.text.extend_from_slice(self.since(at));
                 }
                 _ => {
                     w.text.push(c);
-                    self.i += 1;
+                    self.adv(1);
                 }
             }
         }
@@ -396,31 +376,32 @@ impl Lexer<'_> {
             match c {
                 b'\\' => self.adv(2),
                 b'`' => {
-                    self.i += 1;
+                    self.adv(1);
                     return;
                 }
-                _ => self.i += 1,
+                _ => self.adv(1),
             }
         }
     }
 
     fn redirect(&mut self, s: &mut State) {
+        const OPS: [&[u8]; 12] = [
+            b"<<<", b"<<-", b"&>>", b"<<", b"<>", b"<&", b">>", b">&", b">|", b"&>", b"<", b">",
+        ];
         // Digits right before the operator are the file descriptor (`2>`).
         match &s.word {
             Some(w) if w.plain.is_none() && w.text.iter().all(u8::is_ascii_digit) => s.word = None,
             _ => s.end_word(),
         }
-        const OPS: [&[u8]; 12] = [
-            b"<<<", b"<<-", b"&>>", b"<<", b"<>", b"<&", b">>", b">&", b">|", b"&>", b"<", b">",
-        ];
-        let rest = &self.b[self.i..];
+        let b = self.b;
+        let rest = b.get(self.i..).unwrap_or_default();
         let op = OPS
-            .iter()
+            .into_iter()
             .find(|op| rest.starts_with(op))
-            .unwrap_or(&OPS[11]);
-        self.i += op.len();
+            .unwrap_or(b">");
+        self.adv(op.len());
         s.toks.push(Tok::Redir);
-        s.next = match *op {
+        s.next = match op {
             b"<<" => Next::HeredocEnd { tabs: false },
             b"<<-" => Next::HeredocEnd { tabs: true },
             _ => Next::RedirTarget,
@@ -429,18 +410,16 @@ impl Lexer<'_> {
 
     /// Skips heredoc body lines, up to and including the end line.
     fn skip_heredoc(&mut self, end: &[u8], tabs: bool) {
-        while self.i < self.b.len() {
-            let stop = self.b[self.i..]
-                .iter()
-                .position(|&c| c == b'\n')
-                .map_or(self.b.len(), |p| self.i + p);
-            let mut line = &self.b[self.i..stop];
+        let b = self.b;
+        while let Some(rest) = b.get(self.i..).filter(|r| !r.is_empty()) {
+            let len = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+            let mut line = rest.get(..len).unwrap_or_default();
             if tabs {
-                while let [b'\t', rest @ ..] = line {
-                    line = rest;
+                while let [b'\t', more @ ..] = line {
+                    line = more;
                 }
             }
-            self.i = (stop + 1).min(self.b.len());
+            self.adv(len + 1);
             if line == end {
                 return;
             }

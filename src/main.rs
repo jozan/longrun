@@ -1,3 +1,5 @@
+use std::io::Write;
+
 use longrun::hook::{self, Which};
 
 const USAGE: &str = "usage:
@@ -13,7 +15,7 @@ fn main() {
         ["hook", "pre"] => hook::main(Which::Pre),
         ["hook", "post"] => hook::main(Which::Post),
         _ => {
-            eprintln!("{USAGE}");
+            let _ = writeln!(std::io::stderr(), "{USAGE}");
             2
         }
     };

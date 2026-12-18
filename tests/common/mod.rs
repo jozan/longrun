@@ -1,5 +1,10 @@
 //! Helpers for tests that run the `longrun` binary.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test file uses some of these")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test code: a panic is a failed test"
+)]
 
 use serde_json::Value;
 use std::io::Write;

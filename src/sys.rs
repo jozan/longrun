@@ -5,10 +5,18 @@ pub use libc::{SIGHUP, SIGINT, SIGKILL, SIGTERM};
 
 /// Sends `sig` to process group `group`. A group id of 1 or less is refused:
 /// `kill(-1)` would reach every process, and `kill(0)` our own group.
+/// It keeps `errno` as it was: the signal handler calls it too, and must not
+/// change `errno` under the code it interrupts.
 pub fn kill_group(group: i32, sig: i32) {
     if group > 1 {
+        // SAFETY: __error() only returns the address of this thread's errno.
+        let errno = unsafe { libc::__error() };
+        // SAFETY: errno points to this thread's errno, valid while it runs.
+        let saved = unsafe { *errno };
         // SAFETY: kill() reads no memory of ours. A negative pid names a group.
         unsafe { libc::kill(-group, sig) };
+        // SAFETY: as above, errno is this thread's errno.
+        unsafe { *errno = saved };
     }
 }
 
@@ -30,5 +38,25 @@ pub fn on_stop_signals(handler: extern "C" fn(i32)) {
         // whole run. On macOS, signal() keeps the handler and restarts
         // interrupted system calls.
         unsafe { libc::signal(sig, handler as libc::sighandler_t) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn errno() -> Option<i32> {
+        std::io::Error::last_os_error().raw_os_error()
+    }
+
+    #[test]
+    fn kill_group_keeps_errno() {
+        // SAFETY: closing a file descriptor that is not open does nothing,
+        // and sets errno to EBADF.
+        unsafe { libc::close(-1) };
+        assert_eq!(errno(), Some(libc::EBADF));
+        // No such group: kill() fails with ESRCH.
+        kill_group(i32::MAX, 0);
+        assert_eq!(errno(), Some(libc::EBADF));
     }
 }

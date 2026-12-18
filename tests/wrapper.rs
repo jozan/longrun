@@ -307,22 +307,42 @@ fn history_problems_never_fail_the_command() {
 }
 
 #[test]
-fn runs_in_shell_or_bin_sh() {
+fn runs_in_zsh_with_the_options_of_claude_code() {
     let e = Env::new("wrap-shell");
-    let shell_of = |shell: Option<&str>| {
+    let dir = e.root.join("glob");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a-file"), "").unwrap();
+    let run = |cmd: &str, shell: Option<&str>| {
         let mut c = e.cmd();
-        c.args(["run", "--key", KEY, "--watch-only", "--", "echo \"$0\""]);
+        c.args(["run", "--key", KEY, "--watch-only", "--", cmd])
+            .current_dir(&dir);
         match shell {
             Some(s) => c.env("SHELL", s),
             None => c.env_remove("SHELL"),
         };
-        String::from_utf8(c.output().unwrap().stdout).unwrap()
+        c.output().unwrap()
     };
-    assert_eq!(shell_of(Some("/bin/zsh")), "/bin/zsh\n");
-    assert_eq!(shell_of(Some("/bin/bash")), "/bin/bash\n");
-    assert_eq!(shell_of(Some("")), "/bin/sh\n");
-    assert_eq!(shell_of(Some("zsh")), "/bin/sh\n");
-    assert_eq!(shell_of(None), "/bin/sh\n");
+    // A glob qualifier runs no code: zsh only finds no match.
+    let out = run("ls *(e:'touch MARKER':)", Some("/bin/zsh"));
+    assert!(!dir.join("MARKER").exists(), "the glob qualifier ran code");
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no matches found"),
+        "{out:?}"
+    );
+    // `=ls` stays as written.
+    assert_eq!(run("echo =ls", Some("/bin/zsh")).stdout, b"=ls\n");
+    // Whatever $SHELL says, the command runs in zsh.
+    for shell in [
+        Some("/opt/homebrew/bin/fish"),
+        Some("/usr/bin/false"),
+        Some(""),
+        None,
+    ] {
+        let out = run("echo $ZSH_VERSION", shell);
+        assert!(out.status.success(), "{shell:?}");
+        assert!(out.stdout.len() > 1, "{shell:?}: {out:?}");
+    }
 }
 
 #[test]

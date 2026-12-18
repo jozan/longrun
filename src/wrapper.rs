@@ -177,7 +177,7 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
     // A signal that came just as the command ended still means stopped.
     let sig = SIGNAL.load(Ordering::SeqCst);
     if ending.is_none() && sig != 0 {
-        sys::kill_group(group, sig);
+        sys::kill_group_if_alive(group, sig);
         ending = Some((Ending::Stopped(sig), Instant::now()));
         record(End::Stopped, t0.elapsed().as_secs(), None);
     }
@@ -188,7 +188,7 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
         while sys::group_alive(group) && since.elapsed() < KILL_AFTER {
             std::thread::sleep(TICK);
         }
-        sys::kill_group(group, sys::SIGKILL);
+        sys::kill_group_if_alive(group, sys::SIGKILL);
     }
     if let Some(c) = caffeinate.as_mut() {
         let _ = c.kill();

@@ -20,6 +20,17 @@ pub fn kill_group(group: i32, sig: i32) {
     }
 }
 
+/// Sends `sig` to group `group` only if the group still runs. A group id
+/// that is free again could later name another group. Returns whether it
+/// sent the signal.
+pub fn kill_group_if_alive(group: i32, sig: i32) -> bool {
+    let alive = group_alive(group);
+    if alive {
+        kill_group(group, sig);
+    }
+    alive
+}
+
 /// Whether any process is left in group `group`.
 pub fn group_alive(group: i32) -> bool {
     if group <= 1 {
@@ -44,9 +55,24 @@ pub fn on_stop_signals(handler: extern "C" fn(i32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
 
     fn errno() -> Option<i32> {
         std::io::Error::last_os_error().raw_os_error()
+    }
+
+    #[test]
+    fn kill_if_alive_only_signals_a_group_that_runs() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        assert!(kill_group_if_alive(group, SIGKILL));
+        assert_eq!(child.wait().unwrap().signal(), Some(SIGKILL));
+        // Gone: nothing is sent.
+        assert!(!kill_group_if_alive(group, SIGKILL));
     }
 
     #[test]

@@ -106,18 +106,20 @@ impl Store {
         if !fs::symlink_metadata(&self.dir).ok()?.is_dir() {
             return None;
         }
-        let path = self.dir.join(FILE);
-        // Not a symlink, a FIFO or a huge file.
-        let meta = fs::symlink_metadata(&path).ok()?;
+        // Not a symlink, a FIFO or a huge file. O_NOFOLLOW refuses a symlink,
+        // and O_NONBLOCK keeps a FIFO from blocking the open. Then the open
+        // file itself is checked, so a swap after a check can not fool it.
+        let f = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.dir.join(FILE))
+            .ok()?;
+        let meta = f.metadata().ok()?;
         if !meta.is_file() || meta.len() > MAX_FILE {
             return None;
         }
         let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
-        File::open(&path)
-            .ok()?
-            .take(MAX_FILE + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        f.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_FILE {
             return None;
         }
@@ -182,17 +184,19 @@ impl Store {
 
     /// Takes the lock, waiting at most `wait`. Unlocks when dropped.
     fn lock(&self, wait: Duration) -> io::Result<File> {
-        let path = self.dir.join(LOCK);
-        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
-            return Err(io::Error::other("the lock is not a file"));
-        }
+        // O_NOFOLLOW refuses a symlink. Then the open file itself must be a
+        // regular file.
         let f = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .open(&path)?;
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.dir.join(LOCK))?;
+        if !f.metadata()?.is_file() {
+            return Err(io::Error::other("the lock is not a file"));
+        }
         let t0 = Instant::now();
         loop {
             match f.try_lock() {
@@ -482,6 +486,116 @@ mod tests {
             .unwrap();
         assert!(st.success());
         assert_eq!(s.read(), History::default());
+        // A FIFO lock is refused, and does not hang either.
+        fs::remove_file(s.dir().join("kinds.json")).unwrap();
+        mkfifo(&s.dir().join("kinds.lock"));
+        assert!(s.record("k", "k", run(End::Exit, 100), NOW, WAIT).is_err());
+    }
+
+    /// Runs `swap` and `work` over and over, each in its own thread, for
+    /// about a second. `work` must not hang.
+    fn race(swap: impl Fn() + Send + 'static, work: impl Fn() + Send + 'static) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = Arc::new(AtomicBool::new(false));
+        let swapper = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    swap();
+                }
+            })
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    work();
+                }
+                let _ = tx.send(());
+            })
+        };
+        std::thread::sleep(Duration::from_secs(1));
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(3)).is_ok(),
+            "the worker hangs"
+        );
+        worker.join().unwrap();
+    }
+
+    fn mkfifo(p: &Path) {
+        let st = std::process::Command::new("/usr/bin/mkfifo")
+            .arg(p)
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+
+    #[test]
+    fn file_swapped_while_read_is_never_followed_and_never_hangs() {
+        let t = TestDir::new("hist-race-read");
+        let s = store(&t);
+        fs::create_dir_all(s.dir()).unwrap();
+        let mut other = History::default();
+        other.kinds.insert(
+            "other".into(),
+            Kind {
+                last_seen: time::format(NOW),
+                runs: vec![run(End::Exit, 100)],
+            },
+        );
+        fs::write(t.path("other.json"), serde_json::to_string(&other).unwrap()).unwrap();
+        fs::write(t.path("good.json"), "{\"version\":1,\"kinds\":{}}").unwrap();
+        mkfifo(&t.path("fifo"));
+        let (dir, root, state) = (s.dir().to_path_buf(), t.path(""), t.path("state"));
+        let followed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = followed.clone();
+        race(
+            move || {
+                let file = dir.join("kinds.json");
+                for (i, from) in ["good.json", "fifo"].into_iter().enumerate() {
+                    let tmp = dir.join(format!("swap{i}"));
+                    let _ = fs::hard_link(root.join(from), &tmp);
+                    let _ = fs::rename(&tmp, &file);
+                }
+                let _ = std::os::unix::fs::symlink(root.join("other.json"), dir.join("swap2"));
+                let _ = fs::rename(dir.join("swap2"), &file);
+            },
+            move || {
+                if Store::new(state.clone()).read().kinds.contains_key("other") {
+                    seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            },
+        );
+        assert!(
+            !followed.load(std::sync::atomic::Ordering::Relaxed),
+            "a symlink was followed"
+        );
+    }
+
+    #[test]
+    fn lock_swapped_for_a_symlink_is_never_followed() {
+        let t = TestDir::new("hist-race-lock");
+        let s = store(&t);
+        s.record("k", "k", run(End::Exit, 100), NOW, WAIT).unwrap();
+        let (dir, state, elsewhere) = (s.dir().to_path_buf(), t.path("state"), t.path("elsewhere"));
+        let target = elsewhere.clone();
+        race(
+            move || {
+                let lock = dir.join("kinds.lock");
+                let _ = fs::write(dir.join("swap0"), "");
+                let _ = fs::rename(dir.join("swap0"), &lock);
+                let _ = std::os::unix::fs::symlink(&target, dir.join("swap1"));
+                let _ = fs::rename(dir.join("swap1"), &lock);
+            },
+            move || {
+                let _ = Store::new(state.clone()).lock(WAIT);
+            },
+        );
+        assert!(!elsewhere.exists(), "the lock followed a symlink");
     }
 
     #[test]

@@ -46,20 +46,24 @@ struct Args {
     command: String,
 }
 
+/// Reads the flags in order. `--key` and `--limit` always take the next
+/// argument, even `--`. The first `--` in a flag's place ends the flags, and
+/// exactly one argument, the command, follows it.
 fn parse(args: &[String]) -> Option<Args> {
-    let dash = args.iter().position(|a| a == "--")?;
-    let (flags, rest) = args.split_at(dash);
-    let [_, command] = rest else { return None };
     let (mut key, mut limit, mut awake, mut watch) = (None, None, false, false);
-    let mut it = flags.iter();
-    while let Some(flag) = it.next() {
-        match flag.as_str() {
+    let mut it = args.iter();
+    let command = loop {
+        match it.next()?.as_str() {
             "--key" => key = Some(it.next()?.clone()),
             "--limit" => limit = Some(it.next()?.parse::<u64>().ok().filter(|&l| l > 0)?),
             "--awake" => awake = true,
             "--watch-only" => watch = true,
+            "--" => break it.next()?,
             _ => return None,
         }
+    };
+    if it.next().is_some() {
+        return None;
     }
     let mode = match (limit, watch, awake) {
         (Some(limit), false, _) => Mode::Full { limit, awake },
@@ -265,6 +269,15 @@ mod tests {
         assert_eq!(
             parse(&args(&["--key", "k", "--watch-only", "--", "-- x"])).map(|a| a.mode),
             Some(Mode::WatchOnly)
+        );
+        // A key of `--` is a key.
+        assert_eq!(
+            parse(&args(&["--key", "--", "--watch-only", "--", "--"])),
+            Some(Args {
+                key: "--".into(),
+                mode: Mode::WatchOnly,
+                command: "--".into()
+            })
         );
     }
 }

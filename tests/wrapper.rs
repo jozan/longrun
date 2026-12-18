@@ -405,6 +405,14 @@ fn runs_in_zsh_with_the_options_of_claude_code() {
 }
 
 #[test]
+fn key_of_two_dashes_still_runs() {
+    let e = Env::new("wrap-dashkey");
+    let out = e.run(&["run", "--key", "--", "--watch-only", "--", "echo RAN"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"RAN\n");
+}
+
+#[test]
 fn bad_arguments() {
     let e = Env::new("wrap-args");
     for args in [

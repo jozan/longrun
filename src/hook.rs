@@ -2,7 +2,7 @@
 //! (plan 4.9), so the command runs as Claude wrote it.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -109,10 +109,8 @@ fn parse(input: &[u8]) -> Option<Call> {
     if is_wrapped(&command) {
         return None;
     }
-    let project = payload
-        .cwd
-        .as_deref()
-        .and_then(|c| project::project(Path::new(c)));
+    let cwd = cd_folder(&command).or_else(|| payload.cwd.as_deref().map(PathBuf::from));
+    let project = cwd.as_deref().and_then(project::project);
     let key = project::full_key(project.as_deref(), &command_key);
     Some(Call {
         payload,
@@ -120,6 +118,36 @@ fn parse(input: &[u8]) -> Option<Call> {
         command_key,
         key,
     })
+}
+
+/// The folder of a first part that is exactly `cd <dir>`, when `<dir>` is a
+/// plain full path, `~` or `~/…`. `PreToolUse` gets the `cwd` from before
+/// the command's own `cd`, and `PostToolUse` the one after it. This folder
+/// is the same for both.
+fn cd_folder(cmd: &str) -> Option<PathBuf> {
+    let toks = shell::lex(cmd)?;
+    let (Some(Tok::Word(cd)), Some(Tok::Word(dir)), None | Some(Tok::Sep)) =
+        (toks.first(), toks.get(1), toks.get(2))
+    else {
+        return None;
+    };
+    let plain = |w: &shell::Word| {
+        w.is_plain() && cmd.get(w.start..).is_some_and(|r| r.starts_with(&w.text))
+    };
+    if cd.text != "cd" || !plain(cd) || !plain(dir) {
+        return None;
+    }
+    let dir = dir.text.as_str();
+    if dir.starts_with('/') {
+        return Some(PathBuf::from(dir));
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let folder = match dir.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if dir == "~" => home,
+        None => return None,
+    };
+    folder.is_absolute().then_some(folder)
 }
 
 /// The command already runs through longrun.
@@ -256,6 +284,7 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     /// A test folder with a git project, a state folder, and a stand-in for
     /// the longrun binary that prints its arguments, each ended by NUL.

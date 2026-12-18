@@ -178,6 +178,60 @@ fn unmeasured_kind_gets_the_cap_and_keeps_other_fields() {
     );
 }
 
+/// The key in the pre hook's answer, run with this `HOME`.
+fn key_with_home(e: &Env, home: &std::path::Path, cwd: &std::path::Path, cmd: &str) -> String {
+    let p = with(e.payload(0), |p| {
+        p["cwd"] = json!(cwd);
+        p["tool_input"]["command"] = json!(cmd);
+    });
+    let mut child = e
+        .cmd()
+        .env("HOME", home)
+        .args(["hook", "pre"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), p.to_string().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let cmd = answer(&String::from_utf8(out.stdout).unwrap())["updatedInput"]["command"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rest = cmd.split_once(" --key '").unwrap().1;
+    rest.split_once('\'').unwrap().0.to_string()
+}
+
+#[test]
+fn leading_cd_with_a_tilde_names_the_project() {
+    let e = Env::new("pre-cd-home");
+    let other = e.root.join("other");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    // `~` and `~/…` are the home folder.
+    assert_eq!(
+        key_with_home(&e, &e.root, &other, "cd ~/proj && yarn check"),
+        "proj: yarn check"
+    );
+    assert_eq!(
+        key_with_home(&e, &e.cwd(), &other, "cd ~ && yarn check"),
+        "proj: yarn check"
+    );
+    // Not a plain full path: the payload's cwd counts.
+    for cmd in [
+        "cd \"$X\" && yarn check",
+        "cd proj && yarn check",
+        "cd ~other && yarn check",
+        "(cd ~/proj && yarn check)",
+        "cd -P ~/proj && yarn check",
+    ] {
+        assert_eq!(
+            key_with_home(&e, &e.root, &other, cmd),
+            "other: yarn check",
+            "{cmd}"
+        );
+    }
+}
+
 #[test]
 fn kind_that_got_fast_comes_off_the_list() {
     let e = Env::new("pre-fast");

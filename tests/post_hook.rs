@@ -165,6 +165,33 @@ fn seeded_kind_learns_that_it_is_short() {
 }
 
 #[test]
+fn leading_cd_to_a_full_path_gives_both_hooks_the_same_project() {
+    // PreToolUse's cwd is the folder before the command's own `cd`,
+    // PostToolUse's the folder after it.
+    let e = Env::new("post-cd");
+    let other = e.root.join("other");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    let cmd = format!("cd {} && yarn check", e.cwd().display());
+    let pre = with(e.payload(0), |p| {
+        p["cwd"] = json!(other);
+        p["tool_input"]["command"] = json!(cmd);
+    });
+    let (out, _) = e.hook("pre", &pre);
+    let out: Value = serde_json::from_str(&out).unwrap();
+    let wrapped = out["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .unwrap();
+    assert!(wrapped.contains(" --key 'proj: yarn check' "), "{wrapped}");
+    let post = with(e.payload(1), |p| {
+        p["tool_input"]["command"] = json!(cmd);
+        p["duration_ms"] = json!(5_000);
+    });
+    e.hook("post", &post);
+    assert_eq!(runs(&e, "proj: yarn check").len(), 1);
+    assert_eq!(e.kinds()["kinds"].as_object().unwrap().len(), 1);
+}
+
+#[test]
 fn outside_git_has_no_project() {
     let e = Env::new("post-nogit");
     let p = with(e.payload(1), |p| {

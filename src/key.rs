@@ -10,6 +10,8 @@ pub const MAX_COMMAND: usize = 64 * 1024;
 const MAX_KEY: usize = 300;
 /// Longest subcommand word or flag name. Longer words look like tokens.
 const MAX_WORD: usize = 24;
+/// Longest program name.
+const MAX_PROGRAM: usize = 64;
 
 /// Parts with one of these programs give no key (rule 4).
 const DROPPED: &[&str] = &[
@@ -72,7 +74,9 @@ fn parts(toks: &[Tok]) -> Vec<Vec<&Word>> {
 fn part_key(words: &[&Word]) -> Option<String> {
     let (prog, args) = strip_front(words).split_first()?;
     let name = prog.text.rsplit('/').next().unwrap_or_default();
-    if name.is_empty() || name.chars().any(char::is_control) || DROPPED.contains(&name) {
+    let odd = |c: char| c.is_control() || c.is_whitespace();
+    if name.is_empty() || name.len() > MAX_PROGRAM || name.contains(odd) || DROPPED.contains(&name)
+    {
         return None;
     }
     let mut key = vec![name];
@@ -436,6 +440,13 @@ mod tests {
             ("tool\0x", None),
             (&"$(".repeat(10_000), None),
             (&"a && ".repeat(100), None),
+        ]);
+        // Found by the property tests: a program word with spaces in it.
+        check(&[
+            ("\\ ", None),
+            ("'timeout 9 ", None),
+            ("'\\''; tool 'abcdefghijklmnopqrstuvwxyz'", None),
+            (&format!("/bin/{} x", "p".repeat(65)), None),
         ]);
         // Control characters keep a word out of the key.
         check(&[("tool sub\u{1b}[31m --fl\u{7}ag", Some("tool"))]);

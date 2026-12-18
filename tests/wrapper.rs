@@ -129,6 +129,65 @@ fn command_killed_by_a_signal_exits_128_plus_it() {
     assert_eq!(last_run(&e)["code"], 158);
 }
 
+/// The pid of the first process named `name` below `pid`, waiting for it.
+fn descendant(pid: u32, name: &str) -> String {
+    let t0 = Instant::now();
+    loop {
+        let ps = Command::new("/bin/ps")
+            .args(["-ax", "-o", "pid=,ppid=,comm="])
+            .output()
+            .unwrap();
+        let ps = String::from_utf8_lossy(&ps.stdout);
+        let rows: Vec<Vec<&str>> = ps.lines().map(|l| l.split_whitespace().collect()).collect();
+        let mut family = vec![pid.to_string()];
+        let mut i = 0;
+        while let Some(p) = family.get(i).cloned() {
+            for r in rows.iter().filter(|r| r.len() >= 3 && r[1] == p) {
+                if r[2].rsplit('/').next() == Some(name) {
+                    return r[0].to_string();
+                }
+                family.push(r[0].to_string());
+            }
+            i += 1;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(5), "no {name}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn command_killed_from_outside_is_stopped() {
+    for sig in ["TERM", "KILL"] {
+        let e = Env::new(&format!("wrap-outside-{sig}"));
+        known(&e);
+        let child = spawn(&e, &["--watch-only"], "sleep 300");
+        let sleep = descendant(child.id(), "sleep");
+        let ok = Command::new("/bin/kill")
+            .args([&format!("-{sig}"), &sleep])
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(if sig == "TERM" { 143 } else { 137 })
+        );
+        let runs = e.kinds()["kinds"][KEY]["runs"].clone();
+        assert_eq!(runs.as_array().unwrap().len(), 2, "{sig}");
+        assert_eq!(last_run(&e)["end"], "stopped", "{sig}");
+        assert_eq!(last_run(&e).get("code"), None, "{sig}");
+    }
+    // zsh gives a child killed so the exit code 128 + the signal.
+    let e = Env::new("wrap-outside-143");
+    known(&e);
+    let out = spawn(&e, &["--watch-only"], "exit 143")
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(143));
+    assert_eq!(e.kinds()["kinds"][KEY]["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(last_run(&e)["end"], "stopped");
+}
+
 #[test]
 fn limit_cuts_off_the_whole_group() {
     let e = Env::new("wrap-limit");

@@ -194,10 +194,27 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
         Some((Ending::CutOff, _)) => 124,
         Some((Ending::Stopped(sig), _)) => 128 + sig,
         None => {
-            let code = exit_code(status);
-            record(End::Exit, t0.elapsed().as_secs(), Some(code));
-            code
+            let (end, code) = own_end(status);
+            record(end, t0.elapsed().as_secs(), code);
+            exit_code(status)
         }
+    }
+}
+
+/// How a run that the wrapper did not end is stored. Killed by a stop
+/// signal from outside (`kill` or `pkill`) is stopped, not ended by itself.
+/// zsh turns a child killed so into the exit code 128 + the signal.
+fn own_end(status: Option<ExitStatus>) -> (End, Option<i32>) {
+    let stopped = status.is_some_and(|s| {
+        matches!(
+            s.signal(),
+            Some(sys::SIGTERM | sys::SIGINT | sys::SIGHUP | sys::SIGKILL)
+        ) || matches!(s.code(), Some(129 | 130 | 137 | 143))
+    });
+    if stopped {
+        (End::Stopped, None)
+    } else {
+        (End::Exit, Some(exit_code(status)))
     }
 }
 

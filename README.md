@@ -11,8 +11,9 @@ The plan behind it: `long-command-tool-plan.md` (in `halo-telemetry-resources`).
 - **Hooks.** `longrun hook post` times every Bash call. `longrun hook pre`
   wraps a long kind: it moves it to the background, with a limit and
   keep-awake, and tells the model why.
-- **Wrapper.** `longrun run` runs the command in its own process group. It
-  cuts it off at the limit, keeps the Mac awake with `caffeinate`, and records
+- **Wrapper.** `longrun run` runs the command in its own process group, in
+  zsh with the same options as Claude Code's Bash tool. It cuts it off at the
+  limit, keeps the Mac awake with `caffeinate`, and records
   how the run ended.
 - **Kinds.** A kind is the program, its subcommand words and its flag names,
   with the project in front: `halo-client-db: yarn check`. Values, paths,
@@ -48,6 +49,7 @@ node scripts/rollout.js undo 1
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
+cargo build --release && node scripts/speed.js   # hooks under 5 ms
 ```
 
 Some tests start real shells (`sh`, `zsh`, `bash`), `caffeinate` and `pmset`,

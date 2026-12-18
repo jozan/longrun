@@ -15,6 +15,8 @@ fn main() {
     let code = match words[..] {
         ["hook", "pre"] => hook::main(Which::Pre),
         ["hook", "post"] => hook::main(Which::Post),
+        // A broken hook entry: exit 2 would block every Bash call.
+        ["hook", ..] => 0,
         ["list"] => list::main(),
         ["run", ..] => wrapper::main(args.get(1..).unwrap_or_default()),
         _ => {

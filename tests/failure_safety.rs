@@ -152,3 +152,42 @@ fn hand_edited_numbers_only_change_the_limit() {
         }
     }
 }
+
+#[test]
+fn broken_hook_entry_never_blocks() {
+    // Exit 2 from a PreToolUse hook would block every Bash call.
+    let e = Env::new("safe-args");
+    let input = long_pre(&e).to_string();
+    for args in [
+        &["hook"][..],
+        &["hook", "pre", "extra"],
+        &["hook", "Pre"],
+        &["hook", "post", "post"],
+        &["hook", ""],
+    ] {
+        let mut child = e
+            .cmd()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            (out.stdout.len(), out.stderr.len(), out.status.code()),
+            (0, 0, Some(0)),
+            "{args:?}"
+        );
+    }
+    // Other bad calls are not hooks: usage and exit 2.
+    for args in [&[][..], &["hook pre"], &["bogus"], &["list", "x"]] {
+        let out = e.cmd().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).starts_with("usage:"),
+            "{args:?}"
+        );
+    }
+}

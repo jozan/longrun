@@ -248,6 +248,26 @@ fn command_that_ignores_sigterm_gets_sigkill_10_s_later() {
 }
 
 #[test]
+fn slow_history_lock_does_not_delay_sigkill() {
+    // The 10 s before SIGKILL start at SIGTERM, not after the history wait.
+    let e = Env::new("wrap-slowlock");
+    known(&e);
+    let lock = std::fs::File::create(e.state().join("kinds.lock")).unwrap();
+    lock.lock().unwrap();
+    let t0 = Instant::now();
+    let out = spawn(&e, &["--limit", "1"], "trap '' TERM; sleep 300")
+        .wait_with_output()
+        .unwrap();
+    let took = t0.elapsed();
+    assert!(
+        took >= Duration::from_secs(10) && took < Duration::from_secs(14),
+        "took {took:?}"
+    );
+    assert_eq!(out.status.code(), Some(124));
+    drop(lock);
+}
+
+#[test]
 fn signals_stop_the_whole_group() {
     for (sig, num) in [("TERM", 15), ("INT", 2), ("HUP", 1)] {
         let e = Env::new(&format!("wrap-sig-{sig}"));

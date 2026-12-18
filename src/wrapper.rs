@@ -160,8 +160,8 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
         let sig = SIGNAL.load(Ordering::SeqCst);
         if sig != 0 {
             sys::kill_group(group, sig);
-            record(End::Stopped, t0.elapsed().as_secs(), None);
             ending = Some((Ending::Stopped(sig), Instant::now()));
+            record(End::Stopped, t0.elapsed().as_secs(), None);
         } else if let Some(limit) = limit.filter(|&l| t0.elapsed().as_secs() >= l) {
             sys::kill_group(group, sys::SIGTERM);
             let _ = writeln!(
@@ -170,16 +170,16 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
                 note::duration(limit),
                 args.key
             );
-            record(End::CutOff, limit, None);
             ending = Some((Ending::CutOff, Instant::now()));
+            record(End::CutOff, limit, None);
         }
     };
     // A signal that came just as the command ended still means stopped.
     let sig = SIGNAL.load(Ordering::SeqCst);
     if ending.is_none() && sig != 0 {
         sys::kill_group(group, sig);
-        record(End::Stopped, t0.elapsed().as_secs(), None);
         ending = Some((Ending::Stopped(sig), Instant::now()));
+        record(End::Stopped, t0.elapsed().as_secs(), None);
     }
     // After a cut-off or a stop, the rest of the group goes too. Background
     // jobs ignore SIGINT, so what is left gets SIGTERM, then SIGKILL.

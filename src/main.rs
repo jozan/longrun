@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use longrun::hook::{self, Which};
+use longrun::wrapper;
 
 const USAGE: &str = "usage:
   longrun hook pre|post
@@ -14,6 +15,7 @@ fn main() {
     let code = match words[..] {
         ["hook", "pre"] => hook::main(Which::Pre),
         ["hook", "post"] => hook::main(Which::Post),
+        ["run", ..] => wrapper::main(args.get(1..).unwrap_or_default()),
         _ => {
             let _ = writeln!(std::io::stderr(), "{USAGE}");
             2

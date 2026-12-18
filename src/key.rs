@@ -165,8 +165,15 @@ fn is_assignment(w: &Word) -> bool {
 /// rest is the original text, unchanged.
 #[must_use]
 pub fn drop_wrapper_prefix(cmd: &str) -> &str {
+    split_wrapper_prefix(cmd).0
+}
+
+/// `drop_wrapper_prefix`, and the shortest `timeout` in the dropped prefix,
+/// in whole seconds, rounded up. `timeout 0` means no timeout: it gives none.
+#[must_use]
+pub fn split_wrapper_prefix(cmd: &str) -> (&str, Option<u64>) {
     let Some(toks) = shell::lex(cmd) else {
-        return cmd;
+        return (cmd, None);
     };
     // The words before the first separator, pipe or redirection.
     let lead: Vec<&Word> = toks
@@ -185,29 +192,37 @@ pub fn drop_wrapper_prefix(cmd: &str) -> &str {
                 .all(|c| c.is_ascii_alphanumeric() || b"._=:+-".contains(&c))
     };
     let mut i = 0;
+    let mut timeout: Option<u64> = None;
     while let Some(prefix) = lead
         .get(i)
         .filter(|w| literal(w) && matches!(w.text.as_str(), "caffeinate" | "timeout"))
     {
         match skip_prefix(&prefix.text, &lead, i + 1, literal) {
-            Some(next) => i = next,
-            None => return cmd,
+            Some((next, secs)) => {
+                i = next;
+                timeout = match (timeout, secs) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+            None => return (cmd, None),
         }
     }
     match lead.get(i) {
-        Some(w) if i > 0 => cmd.get(w.start..).unwrap_or(cmd),
-        _ => cmd,
+        Some(w) if i > 0 => cmd.get(w.start..).map_or((cmd, None), |r| (r, timeout)),
+        _ => (cmd, None),
     }
 }
 
-/// Skips a prefix's options, and the duration after `timeout`. `None` when
-/// a word is not literal or the duration is missing.
+/// Skips a prefix's options, and the duration after `timeout`. Returns where
+/// the next word is, and the duration in seconds. `None` when a word is not
+/// literal or the duration is missing.
 fn skip_prefix(
     prefix: &str,
     lead: &[&Word],
     mut i: usize,
     literal: impl Fn(&Word) -> bool,
-) -> Option<usize> {
+) -> Option<(usize, Option<u64>)> {
     while let Some(o) = lead.get(i).filter(|w| w.text.starts_with('-')) {
         if !literal(o) {
             return None;
@@ -221,12 +236,14 @@ fn skip_prefix(
             i += 1;
         }
     }
+    let mut secs = None;
     if prefix == "timeout" {
         let d = lead.get(i)?;
         (literal(d) && is_duration(&d.text)).then_some(())?;
+        secs = duration_secs(&d.text);
         i += 1;
     }
-    Some(i)
+    Some((i, secs))
 }
 
 /// `600`, `1.5h`, `10m`: what `timeout` takes.
@@ -236,6 +253,34 @@ fn is_duration(s: &str) -> bool {
     !int.is_empty()
         && !frac.is_empty()
         && int.bytes().chain(frac.bytes()).all(|c| c.is_ascii_digit())
+}
+
+/// The seconds of a duration that `is_duration` accepts, rounded up. Zero
+/// gives `None`. A number too big to count gives `u64::MAX`.
+fn duration_secs(s: &str) -> Option<u64> {
+    let (num, unit) = [('s', 1), ('m', 60), ('h', 3600), ('d', 86_400)]
+        .into_iter()
+        .find_map(|(c, unit)| s.strip_suffix(c).map(|n| (n, unit)))
+        .unwrap_or((s, 1));
+    let (int, frac) = num.split_once('.').unwrap_or((num, ""));
+    let Ok(int) = int.parse::<u64>() else {
+        return Some(u64::MAX);
+    };
+    // Up to 18 digits of the fraction. Any more only round up.
+    let frac = frac.trim_end_matches('0');
+    let more = frac.len() > 18;
+    let frac = frac.get(..18).unwrap_or(frac);
+    let scale = 10u128.pow(u32::try_from(frac.len()).unwrap_or(18));
+    let total = u128::from(int)
+        .saturating_mul(scale)
+        .saturating_add(frac.parse().unwrap_or(0))
+        .saturating_mul(unit);
+    let secs = if more {
+        total / scale + 1
+    } else {
+        total.div_ceil(scale)
+    };
+    (secs > 0).then(|| u64::try_from(secs).unwrap_or(u64::MAX))
 }
 
 /// Letters, digits, `:` `.` `_` `-`; starts with a letter; short.
@@ -558,6 +603,39 @@ mod tests {
             ("caffeinate -i \"$CMD\"", "\"$CMD\""),
         ] {
             assert_eq!(drop_wrapper_prefix(cmd), want, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn dropped_timeout_gives_its_seconds() {
+        for (cmd, want) in [
+            ("timeout 60 ./x.sh", Some(60)),
+            ("timeout 10m make", Some(600)),
+            ("timeout 1.5h make", Some(5400)),
+            ("timeout 1.1m make", Some(66)),
+            ("timeout 2d make", Some(172_800)),
+            ("timeout 60s make", Some(60)),
+            ("timeout 0.1 make", Some(1)),
+            ("timeout 1.0000000000000000000001 make", Some(2)),
+            ("timeout 99999999999999999999999d make", Some(u64::MAX)),
+            (
+                "caffeinate -i timeout 7200 eas build --platform ios",
+                Some(7200),
+            ),
+            ("timeout 600 caffeinate -i timeout 30 make", Some(30)),
+            ("timeout -k 5 600 make", Some(600)),
+            // Zero means no timeout.
+            ("timeout 0 make", None),
+            ("timeout 0.0s make", None),
+            ("timeout 0 timeout 60 make", Some(60)),
+            // No timeout, or no drop.
+            ("caffeinate -i make", None),
+            ("make", None),
+            ("timeout 60", None),
+            ("cd x && timeout 60 make", None),
+        ] {
+            assert_eq!(split_wrapper_prefix(cmd).1, want, "{cmd:?}");
+            assert_eq!(split_wrapper_prefix(cmd).0, drop_wrapper_prefix(cmd));
         }
     }
 

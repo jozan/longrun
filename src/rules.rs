@@ -36,6 +36,18 @@ impl Verdict {
             | Verdict::Unmeasured { limit } => Some(limit),
         }
     }
+
+    /// The same verdict, with its limit lowered to `secs` when that is less.
+    #[must_use]
+    pub fn capped(mut self, secs: u64) -> Verdict {
+        match &mut self {
+            Verdict::Short => {}
+            Verdict::Measured { limit, .. }
+            | Verdict::Seed { limit }
+            | Verdict::Unmeasured { limit } => *limit = (*limit).min(secs),
+        }
+        self
+    }
 }
 
 /// Judges a kind from its stored runs, oldest first.

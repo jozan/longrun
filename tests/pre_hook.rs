@@ -113,6 +113,53 @@ fn seeded_kind_drops_the_old_prefix() {
 }
 
 #[test]
+fn own_shorter_timeout_caps_the_limit() {
+    let e = Env::new("pre-own-timeout");
+    for (cmd, key, runs, limit, rest, words) in [
+        (
+            "timeout 60 ./x.sh",
+            "proj: x.sh",
+            &[(60, "exit")][..],
+            "60",
+            "./x.sh",
+            "a 1 min limit",
+        ),
+        (
+            "timeout 10m make",
+            "proj: make",
+            &[(900, "exit")],
+            "600",
+            "make",
+            "a 10 min limit",
+        ),
+        (
+            "caffeinate -i timeout 7200 eas build --platform ios",
+            "proj: eas build --platform",
+            &[],
+            "7200",
+            "eas build --platform ios",
+            "a 2 h starting limit",
+        ),
+        // `timeout 0` means no timeout: the learned limit holds.
+        (
+            "timeout 0 make",
+            "proj: make",
+            &[(900, "exit")],
+            "2700",
+            "make",
+            "a 45 min limit",
+        ),
+    ] {
+        e.write_kinds(&history(key, runs));
+        let p = with(e.payload(0), |p| p["tool_input"]["command"] = json!(cmd));
+        let out = answer(&e.hook("pre", &p).0);
+        check_long(&out, limit, key, rest);
+        let note = out["additionalContext"].as_str().unwrap();
+        assert!(note.contains(words), "{cmd}: {note}");
+    }
+}
+
+#[test]
 fn unmeasured_kind_gets_the_cap_and_keeps_other_fields() {
     let e = Env::new("pre-cap");
     e.write_kinds(&history("proj: sleep", &[(120, "timeout_passed")]));

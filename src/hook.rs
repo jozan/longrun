@@ -165,6 +165,9 @@ pub fn pre(
         .get(&call.key)
         .map_or(&[][..], |k| k.runs.as_slice());
     let verdict = rules::judge(runs, &call.command_key);
+    // A shorter `timeout` of the command's own still holds after the drop.
+    let (rest, timeout) = key::split_wrapper_prefix(&call.command);
+    let verdict = timeout.map_or(verdict, |t| verdict.capped(t));
     let exe = if exe
         .bytes()
         .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
@@ -181,7 +184,7 @@ pub fn pre(
         } else {
             ""
         };
-        let rest = shell::quote(key::drop_wrapper_prefix(&call.command));
+        let rest = shell::quote(rest);
         let command = format!("{exe} run --key {key} --limit {limit}{awake} -- {rest}");
         (command, note::long(&call.key, &verdict, low)?)
     } else if call.payload.tool_input.get("run_in_background") == Some(&Value::Bool(true)) {
@@ -524,7 +527,13 @@ mod tests {
             let full = project::full_key(Some("proj"), &command_key);
             s.long_kind(&full);
             let (out, args) = s.pre(&json!({"command": cmd, "description": body}), None);
-            let want = strings(&["run", "--key", &full, "--limit", "2700", "--awake", "--", key::drop_wrapper_prefix(&cmd)]);
+            // The command's own shorter timeout holds.
+            let limit = match head {
+                "timeout 60 " => "60",
+                "timeout 5 caffeinate -i " => "5",
+                _ => "2700",
+            };
+            let want = strings(&["run", "--key", &full, "--limit", limit, "--awake", "--", key::drop_wrapper_prefix(&cmd)]);
             prop_assert_eq!(args, want);
             prop_assert!(cmd.ends_with(key::drop_wrapper_prefix(&cmd)));
             prop_assert_eq!(&out["updatedInput"]["description"], &json!(body));

@@ -50,7 +50,11 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo build --release && node scripts/speed.js   # hooks under 5 ms
+node scripts/e2e.js   # headless claude -p: about 3 min, a few cents
 ```
+
+`scripts/e2e.js` never touches `~/.claude/settings.json`. Run it again after a
+Claude Code update: the wrapper depends on how Claude Code runs Bash commands.
 
 Some tests start real shells (`sh`, `zsh`, `bash`), `caffeinate` and `pmset`,
 so they run on macOS only.

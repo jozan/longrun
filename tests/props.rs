@@ -99,6 +99,17 @@ fn check_shape(key: &str) {
         for w in words {
             let name = w.strip_prefix("--").or_else(|| w.strip_prefix('-'));
             assert!(is_name(name.unwrap_or(w)), "{w:?} in {key:?}");
+            // A single-dash flag is `-x`, or `-` and letters only.
+            if !w.starts_with("--") && w.starts_with('-') {
+                assert!(
+                    w.len() == 2 || w.bytes().skip(1).all(|c| c.is_ascii_alphabetic()),
+                    "{w:?} in {key:?}"
+                );
+            }
+            // A subcommand word with a digit is short.
+            if name.is_none() && w.contains(|c: char| c.is_ascii_digit()) {
+                assert!(w.len() <= 4, "{w:?} in {key:?}");
+            }
         }
     }
 }
@@ -156,6 +167,41 @@ proptest! {
                 }
             }
         }
+    }
+
+    #[test]
+    fn single_dash_flag_with_a_digit_or_symbol_keeps_one_letter(
+        letter in "[A-Za-z]",
+        head in "[A-Za-z]{0,8}",
+        odd in "[0-9:._@%+,/]",
+        tail in "[A-Za-z0-9:._@%+,/]{0,12}",
+    ) {
+        let cmd = format!("tool sub -{letter}{head}{odd}{tail} --x");
+        let want = format!("tool sub --x -{letter}");
+        prop_assert_eq!(command_key(&cmd), Some(want), "{}", cmd);
+    }
+
+    #[test]
+    fn long_word_with_a_digit_is_no_subcommand_word(
+        head in "[A-Za-z][A-Za-z0-9]{0,10}",
+        digit in "[0-9]",
+        tail in "[A-Za-z0-9]{0,10}",
+        first in any::<bool>(),
+    ) {
+        let word = format!("{head}{digit}{tail}");
+        prop_assume!(word.len() > 4);
+        let (cmd, want) = if first {
+            (format!("tool {word} run"), "tool")
+        } else {
+            (format!("tool sub {word}"), "tool sub")
+        };
+        prop_assert_eq!(command_key(&cmd), Some(want.to_string()), "{}", cmd);
+    }
+
+    #[test]
+    fn short_word_with_a_digit_is_a_subcommand_word(word in "[a-z]{1,2}[0-9]{1,2}") {
+        let cmd = format!("aws {word} cp x y");
+        prop_assert_eq!(command_key(&cmd), Some(format!("aws {word} cp")));
     }
 
     #[test]

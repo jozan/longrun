@@ -291,13 +291,23 @@ fn is_name(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
 }
 
+/// A name. A word with a digit counts only when it is short, like `s3` or
+/// `ec2`: a longer one can be a password or a token.
 fn is_sub_word(w: &Word) -> bool {
-    w.is_plain() && is_name(&w.text)
+    w.is_plain()
+        && is_name(&w.text)
+        && (w.text.len() <= 4 || !w.text.contains(|c: char| c.is_ascii_digit()))
 }
 
-/// The flag name of a word, cut at `=`. Numbers like `-1` are not flags.
+/// The flag name of a word, cut at `=`. Numbers like `-1` are not flags. A
+/// single-dash flag with more than letters keeps only its first letter:
+/// `-phunter2` gives `-p`, `-j8` gives `-j`. `-workspace` stays whole.
 fn flag(w: &Word) -> Option<&str> {
-    let f = w.text.split('=').next().unwrap_or_default();
+    let mut f = w.text.split('=').next().unwrap_or_default();
+    let more = f.get(2..).filter(|_| !f.starts_with("--"));
+    if more.is_some_and(|m| !m.bytes().all(|c| c.is_ascii_alphabetic())) {
+        f = f.get(..2)?;
+    }
     let name = f.strip_prefix("--").or_else(|| f.strip_prefix('-'))?;
     (w.plain >= f.len() && is_name(name)).then_some(f)
 }
@@ -470,15 +480,22 @@ mod tests {
     #[test]
     fn flags() {
         check(&[
-            ("make -j8 -j8 --keep-going", Some("make --keep-going -j8")),
+            ("make -j8 -j8 --keep-going", Some("make --keep-going -j")),
             ("tool --out=dir/file --mode=fast", Some("tool --mode --out")),
             ("tool --message=\"hello world\"", Some("tool --message")),
             ("tool -1 -10 -0.5", Some("tool")),
             ("tool - --", Some("tool")),
             ("yarn test -- --watch", Some("yarn test --watch")),
-            ("cc -I/usr/include -DDEBUG=1", Some("cc -DDEBUG")),
+            ("cc -I/usr/include -DDEBUG=1", Some("cc -DDEBUG -I")),
             ("tool \"--quoted\"", Some("tool")),
             ("tool -$X", Some("tool")),
+            // A single-dash flag with more than letters keeps one letter.
+            ("cc -O2 -Wall", Some("cc -O -Wall")),
+            ("cmake -DCMAKE_BUILD_TYPE=Release ..", Some("cmake -D")),
+            (
+                "xcodebuild -workspace a -scheme b",
+                Some("xcodebuild -scheme -workspace"),
+            ),
         ]);
     }
 
@@ -498,7 +515,30 @@ mod tests {
             (&format!("tool --token={token}"), Some("tool --token")),
             (&format!("tool --{token}"), Some("tool")),
             (&format!("TOKEN={token} yarn deploy"), Some("yarn deploy")),
-            ("mysql -u root -p\"secret pass\"", Some("mysql -u")),
+            ("mysql -u root -p\"secret pass\"", Some("mysql -p -u")),
+        ]);
+    }
+
+    #[test]
+    fn passwords_in_flags_and_words_stay_out() {
+        check(&[
+            ("mysql -u root -phunter2", Some("mysql -p -u")),
+            ("curl -uadmin:hunter2 url", Some("curl -u")),
+            ("sshpass -pMyPassw0rd ssh host", Some("sshpass -p")),
+            (
+                "mysqladmin password NewPass123",
+                Some("mysqladmin password"),
+            ),
+            ("vault login s.AbCdEf123", Some("vault login")),
+            // Short words with digits still count.
+            ("aws s3 cp a b", Some("aws s3 cp")),
+            (
+                "aws ec2 describe-instances",
+                Some("aws ec2 describe-instances"),
+            ),
+            ("tool v2 run", Some("tool v2 run")),
+            ("tool v123 run", Some("tool v123 run")),
+            ("tool v1234 run", Some("tool")),
         ]);
     }
 

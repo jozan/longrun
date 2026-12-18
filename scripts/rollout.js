@@ -71,7 +71,7 @@ if (!changed) {
 const real = fs.realpathSync(file);
 const mode = fs.statSync(real).mode & 0o777;
 const backup = `${real}.longrun-backup-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-fs.writeFileSync(backup, text, { mode });
+fs.writeFileSync(backup, text, { mode, flag: "wx" });
 const tmp = `${real}.longrun-tmp`;
 // A stale temp file goes first. `wx` then makes a new file, and never
 // follows a link.

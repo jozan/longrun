@@ -5,6 +5,7 @@ pub mod battery;
 pub mod history;
 pub mod hook;
 pub mod key;
+pub mod list;
 pub mod note;
 pub mod project;
 pub mod rules;

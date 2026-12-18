@@ -212,7 +212,7 @@ pub fn post(input: &[u8], store: &Store, now: i64) {
     let Some(run) = post_run(&call.payload, now) else {
         return;
     };
-    let _ = store.record(&call.key, run, now, LOCK_WAIT);
+    let _ = store.record(&call.key, &call.command_key, run, now, LOCK_WAIT);
 }
 
 fn post_run(p: &Payload, now: i64) -> Option<Run> {
@@ -308,7 +308,9 @@ mod tests {
                 end: End::Exit,
                 code: Some(0),
             };
-            self.store.record(key, run, time::now(), LOCK_WAIT).unwrap();
+            self.store
+                .record(key, project::command_part(key), run, time::now(), LOCK_WAIT)
+                .unwrap();
         }
 
         /// The hook's answer, and the arguments its command gives longrun.

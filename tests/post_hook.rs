@@ -148,6 +148,23 @@ fn interrupted_is_stopped() {
 }
 
 #[test]
+fn seeded_kind_learns_that_it_is_short() {
+    // yarn check is seeded as long. In a small repo it takes 5 s: once that
+    // run is stored, the pre hook leaves the next call alone.
+    let e = Env::new("post-seeded");
+    let p = with(e.payload(1), |p| {
+        p["tool_input"]["command"] = json!("yarn check");
+        p["duration_ms"] = json!(5_000);
+    });
+    e.hook("post", &p);
+    assert_eq!(runs(&e, "proj: yarn check").len(), 1);
+    let pre = with(e.payload(0), |p| {
+        p["tool_input"]["command"] = json!("yarn check");
+    });
+    assert_eq!(e.hook("pre", &pre), (String::new(), 0));
+}
+
+#[test]
 fn outside_git_has_no_project() {
     let e = Env::new("post-nogit");
     let p = with(e.payload(1), |p| {

@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::history::{End, History, Run, Store};
 use crate::note::duration;
+use crate::project::command_part;
 use crate::rules::{self, Verdict};
 
 /// Prints the list. Returns the exit code.
@@ -32,8 +33,7 @@ pub fn render(history: &History, path: &Path) -> String {
     }
     let mut out = format!("{} kinds in {}\n", history.kinds.len(), path.display());
     for (key, kind) in &history.kinds {
-        let command_key = key.split_once(": ").map_or(key.as_str(), |(_, c)| c);
-        let verdict = match rules::judge(&kind.runs, command_key) {
+        let verdict = match rules::judge(&kind.runs, command_part(key)) {
             Verdict::Short => "not long".to_string(),
             Verdict::Measured { slowest, limit } => {
                 format!(

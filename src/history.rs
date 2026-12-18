@@ -125,21 +125,29 @@ impl Store {
         (h.version == 1).then_some(h)
     }
 
-    /// Records a run of a kind, if the rules say to store it. Takes the lock,
+    /// Records a run of a kind (full key and command key), if the rules say
+    /// to store it. Takes the lock,
     /// waiting at most `wait`. Returns whether the run was stored.
     ///
     /// # Errors
     ///
     /// When the folder, the lock or the file can not be used.
-    pub fn record(&self, key: &str, run: Run, now: i64, wait: Duration) -> io::Result<bool> {
+    pub fn record(
+        &self,
+        key: &str,
+        command_key: &str,
+        run: Run,
+        now: i64,
+        wait: Duration,
+    ) -> io::Result<bool> {
         // Most runs are short runs of unknown kinds: no lock, no write.
-        if !rules::should_store(self.read().kinds.contains_key(key), &run) {
+        if !rules::should_store(self.read().kinds.contains_key(key), &run, command_key) {
             return Ok(false);
         }
         self.make_dir()?;
         let _lock = self.lock(wait)?;
         let mut h = self.read();
-        if !rules::should_store(h.kinds.contains_key(key), &run) {
+        if !rules::should_store(h.kinds.contains_key(key), &run, command_key) {
             return Ok(false);
         }
         let kind = h.kinds.entry(key.to_string()).or_insert_with(|| Kind {
@@ -302,25 +310,42 @@ mod tests {
     fn short_run_of_new_kind_is_not_stored() {
         let t = TestDir::new("hist-short");
         let s = store(&t);
-        assert!(!s.record("p: make", run(End::Exit, 59), NOW, WAIT).unwrap());
         assert!(
-            !s.record("p: make", run(End::Stopped, 999), NOW, WAIT)
+            !s.record("p: make", "make", run(End::Exit, 59), NOW, WAIT)
+                .unwrap()
+        );
+        assert!(
+            !s.record("p: make", "make", run(End::Stopped, 999), NOW, WAIT)
                 .unwrap()
         );
         assert!(!s.dir().join("kinds.json").exists());
     }
 
     #[test]
+    fn short_run_of_a_seeded_kind_is_stored() {
+        let t = TestDir::new("hist-seeded");
+        let s = store(&t);
+        assert!(
+            s.record("p: yarn check", "yarn check", run(End::Exit, 5), NOW, WAIT)
+                .unwrap()
+        );
+        assert_eq!(s.read().kinds["p: yarn check"].runs.len(), 1);
+    }
+
+    #[test]
     fn kind_added_at_60_s_then_all_runs_stored() {
         let t = TestDir::new("hist-add");
         let s = store(&t);
-        assert!(s.record("p: make", run(End::Exit, 60), NOW, WAIT).unwrap());
         assert!(
-            s.record("p: make", run(End::Exit, 2), NOW + 1, WAIT)
+            s.record("p: make", "make", run(End::Exit, 60), NOW, WAIT)
                 .unwrap()
         );
         assert!(
-            s.record("p: make", run(End::Stopped, 3), NOW + 2, WAIT)
+            s.record("p: make", "make", run(End::Exit, 2), NOW + 1, WAIT)
+                .unwrap()
+        );
+        assert!(
+            s.record("p: make", "make", run(End::Stopped, 3), NOW + 2, WAIT)
                 .unwrap()
         );
         let k = &s.read().kinds["p: make"];
@@ -335,6 +360,7 @@ mod tests {
         let s = store(&t);
         for i in 0..13 {
             s.record(
+                "k",
                 "k",
                 run(End::Exit, 100 + i),
                 NOW + i64::try_from(i).unwrap(),
@@ -352,16 +378,24 @@ mod tests {
     fn drops_kinds_not_seen_for_90_days() {
         let t = TestDir::new("hist-drop");
         let s = store(&t);
-        s.record("old", run(End::Exit, 100), NOW - DROP_AFTER_SECS - 1, WAIT)
-            .unwrap();
         s.record(
+            "old",
+            "old",
+            run(End::Exit, 100),
+            NOW - DROP_AFTER_SECS - 1,
+            WAIT,
+        )
+        .unwrap();
+        s.record(
+            "recent",
             "recent",
             run(End::Exit, 100),
             NOW - DROP_AFTER_SECS + 1,
             WAIT,
         )
         .unwrap();
-        s.record("new", run(End::Exit, 100), NOW, WAIT).unwrap();
+        s.record("new", "new", run(End::Exit, 100), NOW, WAIT)
+            .unwrap();
         let h = s.read();
         assert!(!h.kinds.contains_key("old"));
         assert!(h.kinds.contains_key("recent"));
@@ -372,7 +406,7 @@ mod tests {
     fn folder_and_file_modes() {
         let t = TestDir::new("hist-modes");
         let s = store(&t);
-        s.record("k", run(End::Exit, 100), NOW, WAIT).unwrap();
+        s.record("k", "k", run(End::Exit, 100), NOW, WAIT).unwrap();
         assert_eq!(mode(s.dir()), 0o700);
         assert_eq!(mode(&s.dir().join("kinds.json")), 0o600);
         assert_eq!(mode(&s.dir().join("kinds.lock")), 0o600);
@@ -385,7 +419,7 @@ mod tests {
         let s = store(&t);
         fs::create_dir_all(s.dir()).unwrap();
         fs::set_permissions(s.dir(), fs::Permissions::from_mode(0o755)).unwrap();
-        s.record("k", run(End::Exit, 100), NOW, WAIT).unwrap();
+        s.record("k", "k", run(End::Exit, 100), NOW, WAIT).unwrap();
         assert_eq!(mode(s.dir()), 0o700);
     }
 
@@ -408,7 +442,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, s.dir().join("kinds.json")).unwrap();
         std::os::unix::fs::symlink(&target, s.dir().join("kinds.json.tmp")).unwrap();
         assert_eq!(s.read(), History::default());
-        s.record("k", run(End::Exit, 100), NOW, WAIT).unwrap();
+        s.record("k", "k", run(End::Exit, 100), NOW, WAIT).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), good);
         assert!(
             fs::symlink_metadata(s.dir().join("kinds.json"))
@@ -424,7 +458,7 @@ mod tests {
         std::os::unix::fs::symlink(t.path("real"), t.path("state")).unwrap();
         assert!(
             store(&t)
-                .record("k", run(End::Exit, 100), NOW, WAIT)
+                .record("k", "k", run(End::Exit, 100), NOW, WAIT)
                 .is_err()
         );
         assert!(!t.path("real/kinds.json").exists());
@@ -433,7 +467,7 @@ mod tests {
         let s = store(&t);
         fs::create_dir_all(s.dir()).unwrap();
         std::os::unix::fs::symlink(t.path("elsewhere"), s.dir().join("kinds.lock")).unwrap();
-        assert!(s.record("k", run(End::Exit, 100), NOW, WAIT).is_err());
+        assert!(s.record("k", "k", run(End::Exit, 100), NOW, WAIT).is_err());
         assert!(!t.path("elsewhere").exists());
     }
 
@@ -475,15 +509,21 @@ mod tests {
     fn held_lock_times_out() {
         let t = TestDir::new("hist-lock");
         let s = store(&t);
-        s.record("k", run(End::Exit, 100), NOW, WAIT).unwrap();
+        s.record("k", "k", run(End::Exit, 100), NOW, WAIT).unwrap();
         let lock = File::open(s.dir().join("kinds.lock")).unwrap();
         lock.lock().unwrap();
         let t0 = Instant::now();
-        let r = s.record("k", run(End::Exit, 100), NOW, Duration::from_millis(200));
+        let r = s.record(
+            "k",
+            "k",
+            run(End::Exit, 100),
+            NOW,
+            Duration::from_millis(200),
+        );
         assert!(r.is_err());
         assert!(t0.elapsed() < Duration::from_secs(1));
         drop(lock);
-        assert!(s.record("k", run(End::Exit, 100), NOW, WAIT).unwrap());
+        assert!(s.record("k", "k", run(End::Exit, 100), NOW, WAIT).unwrap());
     }
 
     #[test]
@@ -497,6 +537,7 @@ mod tests {
                     Store::new(dir)
                         .record(
                             &format!("kind {i}"),
+                            "tool",
                             run(End::Exit, 100),
                             NOW,
                             Duration::from_secs(10),

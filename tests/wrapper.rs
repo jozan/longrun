@@ -100,6 +100,25 @@ fn exit_code_passes_through_and_is_recorded() {
 }
 
 #[test]
+fn short_run_of_a_seeded_kind_is_recorded() {
+    let e = Env::new("wrap-seeded");
+    let out = e.run(&[
+        "run",
+        "--key",
+        "proj: yarn check",
+        "--limit",
+        "3600",
+        "--",
+        "true",
+    ]);
+    assert!(out.status.success());
+    assert_eq!(
+        e.kinds()["kinds"]["proj: yarn check"]["runs"][0]["end"],
+        "exit"
+    );
+}
+
+#[test]
 fn command_killed_by_a_signal_exits_128_plus_it() {
     let e = Env::new("wrap-selfkill");
     known(&e);

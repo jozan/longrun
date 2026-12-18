@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::history::{End, Run, Store};
-use crate::{note, sys, time};
+use crate::{note, project, sys, time};
 
 const CAFFEINATE: &str = "/usr/bin/caffeinate";
 /// After SIGTERM, the group gets this long before SIGKILL.
@@ -133,7 +133,8 @@ fn run(args: &Args, store: Option<&Store>) -> i32 {
                 end,
                 code,
             };
-            let _ = store.record(&args.key, run, time::now(), LOCK_WAIT);
+            let command_key = project::command_part(&args.key);
+            let _ = store.record(&args.key, command_key, run, time::now(), LOCK_WAIT);
         }
     };
 

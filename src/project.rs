@@ -39,6 +39,12 @@ fn main_repo(dir: &Path, git: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(main))
 }
 
+/// The command key in a full key: the part after `<project>: `.
+#[must_use]
+pub fn command_part(full_key: &str) -> &str {
+    full_key.split_once(": ").map_or(full_key, |(_, c)| c)
+}
+
 /// The full key: `<project>: <command key>`, or the command key alone.
 #[must_use]
 pub fn full_key(project: Option<&str>, command_key: &str) -> String {
@@ -110,6 +116,13 @@ mod tests {
         let t = TestDir::new("project-ctrl");
         fs::create_dir_all(t.path("a\u{1b}b/.git")).unwrap();
         assert_eq!(project(&t.path("a\u{1b}b")).as_deref(), Some("a?b"));
+    }
+
+    #[test]
+    fn command_parts() {
+        assert_eq!(command_part("halo-client-db: yarn check"), "yarn check");
+        assert_eq!(command_part("p: tool sub: x"), "tool sub: x");
+        assert_eq!(command_part("yarn check"), "yarn check");
     }
 
     #[test]

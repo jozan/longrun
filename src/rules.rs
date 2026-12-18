@@ -99,10 +99,12 @@ pub fn keep_awake(verdict: &Verdict, battery_low: bool) -> bool {
     *verdict != Verdict::Short && !battery_low
 }
 
-/// Store this run: the kind is known, or the run counts and took 60 s or more.
+/// Store this run: the kind is known, or the seed lists it, or the run counts
+/// and took 60 s or more. Seeded kinds are always stored, so that measured
+/// runs can replace the seed (a seeded kind can be fast in a small repo).
 #[must_use]
-pub fn should_store(known: bool, run: &Run) -> bool {
-    known || (run.end != End::Stopped && run.secs >= LONG_SECS)
+pub fn should_store(known: bool, run: &Run, command_key: &str) -> bool {
+    known || seed(command_key).is_some() || (run.end != End::Stopped && run.secs >= LONG_SECS)
 }
 
 #[cfg(test)]
@@ -301,13 +303,17 @@ mod tests {
 
     #[test]
     fn store_rule() {
-        assert!(should_store(true, &exit(1)));
-        assert!(should_store(true, &run(End::Stopped, 1)));
-        assert!(should_store(false, &exit(60)));
-        assert!(!should_store(false, &exit(59)));
-        assert!(!should_store(false, &run(End::Stopped, 5000)));
-        assert!(should_store(false, &run(End::CutOff, 600)));
-        assert!(should_store(false, &run(End::TimeoutPassed, 120)));
-        assert!(!should_store(false, &run(End::TimeoutPassed, 2)));
+        assert!(should_store(true, &exit(1), "make"));
+        assert!(should_store(true, &run(End::Stopped, 1), "make"));
+        assert!(should_store(false, &exit(60), "make"));
+        assert!(!should_store(false, &exit(59), "make"));
+        assert!(!should_store(false, &run(End::Stopped, 5000), "make"));
+        assert!(should_store(false, &run(End::CutOff, 600), "make"));
+        assert!(should_store(false, &run(End::TimeoutPassed, 120), "make"));
+        assert!(!should_store(false, &run(End::TimeoutPassed, 2), "make"));
+        // Every run of a seeded kind, so measured runs can replace the seed.
+        assert!(should_store(false, &exit(5), "yarn check"));
+        assert!(should_store(false, &run(End::Stopped, 5), "yarn check"));
+        assert!(!should_store(false, &exit(5), "yarn checkout"));
     }
 }

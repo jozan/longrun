@@ -23,6 +23,35 @@ const DROPPED: &[&str] = &[
 const LEADING: &[&str] = &[
     "if", "then", "else", "elif", "do", "while", "until", "!", "{",
 ];
+/// Shell words that change what follows them when they come first.
+const RESERVED: &[&str] = &[
+    "if",
+    "then",
+    "else",
+    "elif",
+    "fi",
+    "do",
+    "done",
+    "case",
+    "esac",
+    "while",
+    "until",
+    "for",
+    "select",
+    "function",
+    "time",
+    "coproc",
+    "repeat",
+    "foreach",
+    "end",
+    "nocorrect",
+    "noglob",
+    "[[",
+    "]]",
+    "{",
+    "}",
+    "!",
+];
 /// Wrapper prefixes, dropped with their own options (rule 3).
 const PREFIXES: &[&str] = &[
     "env",
@@ -209,9 +238,22 @@ pub fn split_wrapper_prefix(cmd: &str) -> (&str, Option<u64>) {
         }
     }
     match lead.get(i) {
-        Some(w) if i > 0 => cmd.get(w.start..).map_or((cmd, None), |r| (r, timeout)),
+        Some(w) if i > 0 && can_come_first(cmd, w) => {
+            cmd.get(w.start..).map_or((cmd, None), |r| (r, timeout))
+        }
         _ => (cmd, None),
     }
+}
+
+/// Whether a word after a prefix means the same when it comes first: plain
+/// and written as it reads, not `VAR=x`, not a shell word like `if` or `{`,
+/// and not starting with `{`, `(`, `!` or `=`.
+fn can_come_first(cmd: &str, w: &Word) -> bool {
+    w.is_plain()
+        && cmd.get(w.start..).is_some_and(|r| r.starts_with(&w.text))
+        && !is_assignment(w)
+        && !RESERVED.contains(&w.text.as_str())
+        && !w.text.starts_with(['{', '(', '!', '='])
 }
 
 /// Skips a prefix's options, and the duration after `timeout`. Returns where
@@ -640,7 +682,6 @@ mod tests {
             ("  caffeinate -i make", "make"),
             ("timeout 600 make  'a  b'\n# x", "make  'a  b'\n# x"),
             ("timeout 600 \\\n  make", "make"),
-            ("caffeinate -i \"$CMD\"", "\"$CMD\""),
         ] {
             assert_eq!(drop_wrapper_prefix(cmd), want, "{cmd:?}");
         }
@@ -702,6 +743,17 @@ mod tests {
             "nice timeout 600 make",
             "time caffeinate -i make",
             "timeout -s \"KILL\" 600 make",
+            // After a drop, these could run in another way.
+            "caffeinate -i \"$CMD\"",
+            "caffeinate -i\rtouch M",
+            "timeout 60 { touch M; }",
+            "caffeinate -i if true; then touch M; fi",
+            "caffeinate -i FOO=1 touch M",
+            "timeout 60 ! touch M",
+            "timeout 60 =touch M",
+            "timeout 60 [[ -f M ]]",
+            "caffeinate -i noglob touch M",
+            "timeout 60 \\touch M",
         ] {
             assert_eq!(drop_wrapper_prefix(cmd), cmd, "{cmd:?}");
         }
@@ -731,6 +783,37 @@ mod tests {
                     "{:?} dropped {:?}", cmd, w
                 );
             }
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1000))]
+
+        /// Whenever a prefix is dropped, zsh's own first words are exactly
+        /// the dropped words.
+        #[test]
+        fn dropped_words_are_the_first_words_of_zsh(
+            head in proptest::sample::select(vec![
+                "caffeinate -i ", "timeout 60 ", "caffeinate -i timeout 9 ", "timeout -k 1 ",
+                "caffeinate -i", "timeout 60", "timeout 600 \\\n ",
+            ]),
+            first in proptest::sample::select(vec!["", "make", "make "]),
+            tail in crate::testdir::nasty(12),
+        ) {
+            let cmd = format!("{head}{first}{tail}");
+            let out = drop_wrapper_prefix(&cmd);
+            if out.len() == cmd.len() {
+                return Ok(());
+            }
+            let cut = cmd.strip_suffix(out).unwrap().replace("\\\n", " ");
+            let dropped: Vec<&str> = cut.split([' ', '\t']).filter(|w| !w.is_empty()).collect();
+            let z = std::process::Command::new("/bin/zsh")
+                .args(["-c", "print -rN -- ${(z)1}", "x", &cmd])
+                .output()
+                .unwrap();
+            let z = String::from_utf8_lossy(&z.stdout);
+            let words: Vec<&str> = z.split_terminator('\0').collect();
+            proptest::prop_assert_eq!(words.get(..dropped.len()), Some(&dropped[..]), "{:?}", cmd);
         }
     }
 

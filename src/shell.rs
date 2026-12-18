@@ -140,7 +140,7 @@ impl<'a> Lexer<'a> {
         let mut parens = 0usize;
         while let Some(c) = self.peek(0) {
             match c {
-                b' ' | b'\t' | b'\r' => {
+                b' ' | b'\t' => {
                     s.end_word();
                     self.adv(1);
                 }
